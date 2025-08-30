@@ -1,0 +1,46 @@
+body {
+            font-family: 'Inter', sans-serif;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 500px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 320px;
+            max-height: 400px;
+        }
+        @media (min-width: 768px) {
+            .chart-container {
+                height: 400px;
+            }
+        }
+        .key-char {
+            display: inline-block;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            border: 1px solid #CCCCCC;
+            background-color: #F2F2F2;
+            color: #005082;
+            font-weight: bold;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            min-width: 60px;
+            text-align: center;
+        }
+        .flow-step {
+            border: 2px solid #0077C0;
+            background-color: white;
+            color: #005082;
+        }
+        .flow-arrow {
+            color: #00A1E4;
+            font-size: 2.5rem;
+            line-height: 1;
+        }
+        .loading-indicator {
+            display: none;
+            text-align: center;
+            margin-top: 1rem;
+            color: #0077C0;
+            font-weight: bold;
+        }
