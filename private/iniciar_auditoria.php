@@ -43,6 +43,20 @@ if ($stmt_load = $conn->prepare($sql_load)) {
     die("Error al cargar la auditoría.");
 }
 
+// Check if page descriptions exist for this audit
+$has_page_descriptions = false;
+$sql_check_descriptions = "SELECT COUNT(*) FROM auditoria_paginas_descripcion WHERE auditoria_id = ?";
+if ($stmt_check_descriptions = $conn->prepare($sql_check_descriptions)) {
+    $stmt_check_descriptions->bind_param("i", $auditoria_id);
+    $stmt_check_descriptions->execute();
+    $stmt_check_descriptions->bind_result($count);
+    $stmt_check_descriptions->fetch();
+    if ($count > 0) {
+        $has_page_descriptions = true;
+    }
+    $stmt_check_descriptions->close();
+}
+
 // Procesar el formulario
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $conn->begin_transaction();
@@ -207,6 +221,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     <label class="form-label">Activo a Auditar:</label>
                     <p class="form-control-plaintext"><strong><?php echo htmlspecialchars($auditoria['tipo_auditoria']); ?>:</strong> <?php echo htmlspecialchars($auditoria['url_objetivo'] ?: $auditoria['nombre_artefacto']); ?></p>
                 </div>
+                <div class="mb-3">
+                    <a href="auditoria_descripcion_paginas.php?id=<?php echo $auditoria_id; ?>" class="btn btn-info"><i class="fas fa-cog"></i> Configuración páginas</a>
+                </div>
 
                 <!-- Campos condicionales basados en el tipo de auditoría -->
                 <?php if ($auditoria['tipo_auditoria'] === 'web'): ?>
@@ -253,6 +270,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 </div>
             </fieldset>
 
+            <?php if ($has_page_descriptions): ?>
             <!-- Alcance de la auditoría -->
             <fieldset class="mb-4 p-3 border rounded">
                 <legend class="w-auto px-2">Alcance de la Auditoría</legend>
@@ -344,7 +362,12 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     </div>
                 </div>
             </fieldset>
-
+            <?php else: ?>
+                <div class="alert alert-warning mt-4">
+                    Para continuar con la configuración de la auditoría, primero debe rellenar la "Descripción de Páginas".
+                    <a href="auditoria_descripcion_paginas.php?id=<?php echo $auditoria_id; ?>" class="btn btn-warning ms-3"><i class="fas fa-cog"></i> Ir a Descripción de Páginas</a>
+                </div>
+            <?php endif; ?>
             <div class="d-flex justify-content-end">
                 <a href="gestionar_auditoria.php?id=<?php echo $auditoria_id; ?>" class="btn btn-secondary me-2">Cancelar</a>
                 <button type="submit" class="btn btn-primary"><?php echo $is_modification ? 'Guardar y Solicitar' : 'Guardar Configuración'; ?></button>

@@ -7,212 +7,270 @@ use Dompdf\Options;
 
 session_start();
 
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol_id"] != 2) {
+// 1. SEGURIDAD Y AUTENTICACIÓN
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol"] !== 'cliente') {
     header("location: ../public/login.php");
     exit;
 }
 
-$auditor_id = $_SESSION['user_id'];
-$auditoria_id = $_GET['id'] ?? 0;
+$cliente_id = $_SESSION['user_id'];
+$auditoria_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
-if (empty($auditoria_id) || !is_numeric($auditoria_id)) {
-    die("ID de auditoría no válido.");
+if ($auditoria_id === 0) {
+    die("Error: ID de auditoría no válido.");
 }
 
-// Obtener datos de la auditoría
-$sql_auditoria = "SELECT a.*, u.nombre as nombre_cliente 
-                  FROM auditorias a 
-                  JOIN usuarios u ON a.cliente_id = u.id 
-                  WHERE a.id = ? AND a.creador_id = ?";
-$stmt_auditoria = $conn->prepare($sql_auditoria);
-$stmt_auditoria->bind_param("ii", $auditoria_id, $auditor_id);
-$stmt_auditoria->execute();
-$auditoria = $stmt_auditoria->get_result()->fetch_assoc();
-$stmt_auditoria->close();
+// 2. OBTENCIÓN Y CÁLCULO DE DATOS (Unificado de dashboard y métricas)
 
-if (!$auditoria) {
-    die("Auditoría no encontrada o no tiene permiso para acceder a ella.");
+// --- Lógica de cliente_dashboard_auditoria.php ---
+$stmt = $conn->prepare("SELECT nombre_proyecto, elementos_totales, elementos_a_auditar, active_audit_tab, normativa, normativa_version, nivel_conformidad FROM auditorias WHERE id = ? AND cliente_id = ?");
+$stmt->bind_param("ii", $auditoria_id, $cliente_id);
+$stmt->execute();
+$auditoria = $stmt->get_result()->fetch_assoc();
+if (!$auditoria) die("Error: Auditoría no encontrada o no tiene permiso para verla.");
+$stmt->close();
+
+$muestras = [];
+$stmt_muestras = $conn->prepare("SELECT id, descripcion_elemento FROM auditoria_muestra WHERE auditoria_id = ? ORDER BY descripcion_elemento");
+$stmt_muestras->bind_param("i", $auditoria_id);
+$stmt_muestras->execute();
+$result_muestras = $stmt_muestras->get_result();
+while ($row = $result_muestras->fetch_assoc()) {
+    $muestras[] = $row;
+}
+$stmt_muestras->close();
+
+$todos_los_hallazgos = [];
+$stmt_hallazgos_full = $conn->prepare("SELECT h.muestra_id, h.severidad, h.estado_hallazgo, h.tipo_error FROM auditoria_hallazgos h WHERE h.auditoria_id = ?");
+$stmt_hallazgos_full->bind_param("i", $auditoria_id);
+$stmt_hallazgos_full->execute();
+$result_hallazgos_full = $stmt_hallazgos_full->get_result();
+while ($row = $result_hallazgos_full->fetch_assoc()) {
+    $todos_los_hallazgos[] = $row;
+}
+$stmt_hallazgos_full->close();
+
+// KPIs Dashboard
+$numero_hallazgos_kpi = count($todos_los_hallazgos);
+$cobertura_paginas_kpi = ($auditoria['elementos_a_auditar'] > 0) ? round(($auditoria['elementos_totales'] / $auditoria['elementos_a_auditar']) * 100, 2) : 0;
+
+// Datos para tablas (reemplazo de gráficos)
+$dataSeveridad = ['Bloqueante' => 0, 'Grave' => 0, 'Moderado' => 0, 'Leve' => 0];
+$dataEstado = ['Pendiente' => 0, 'En Corrección' => 0, 'Verificado' => 0];
+foreach ($todos_los_hallazgos as $h) {
+    if (isset($dataSeveridad[$h['severidad']])) $dataSeveridad[$h['severidad']]++;
+    if (isset($dataEstado[$h['estado_hallazgo']])) $dataEstado[$h['estado_hallazgo']]++;
 }
 
-// Obtener tecnologías de asistencia
-$sql_tecnologias = "SELECT tipo_tecnologia, nombre_tecnologia, version_tecnologia FROM auditoria_entorno_tecnologia WHERE auditoria_id = ?";
-$stmt_tecnologias = $conn->prepare($sql_tecnologias);
-$stmt_tecnologias->bind_param("i", $auditoria_id);
-$stmt_tecnologias->execute();
-$tecnologias = $stmt_tecnologias->get_result()->fetch_all(MYSQLI_ASSOC);
-$stmt_tecnologias->close();
-
-// Obtener dispositivos
-$sql_dispositivos = "SELECT tipo_dispositivo, sistema_operativo, version_so FROM auditoria_entorno_dispositivos WHERE auditoria_id = ?";
-$stmt_dispositivos = $conn->prepare($sql_dispositivos);
-$stmt_dispositivos->bind_param("i", $auditoria_id);
-$stmt_dispositivos->execute();
-$dispositivos = $stmt_dispositivos->get_result()->fetch_all(MYSQLI_ASSOC);
-$stmt_dispositivos->close();
-
-// Obtener resultados de puntos de control (solo para la muestra 'General' si existe)
-$sql_resultados = "SELECT npc.punto_control_ref, npc.descripcion, npc.nivel_conformidad, ar.resultado
-                   FROM auditoria_resultados ar
-                   JOIN normativa_puntos_control npc ON ar.punto_control_id = npc.id
-                   JOIN auditoria_muestra am ON ar.muestra_id = am.id
-                   WHERE ar.auditoria_id = ? AND am.descripcion_elemento = 'General'
-                   ORDER BY npc.punto_control_ref ASC";
-$stmt_resultados = $conn->prepare($sql_resultados);
-$stmt_resultados->bind_param("i", $auditoria_id);
-$stmt_resultados->execute();
-$resultados = $stmt_resultados->get_result()->fetch_all(MYSQLI_ASSOC);
-$stmt_resultados->close();
-
-// Calcular estadísticas de resultados
-$stats = ['Cumple' => 0, 'No Cumple' => 0, 'No Aplica' => 0, 'Total' => 0];
-foreach ($resultados as $res) {
-    if (isset($stats[$res['resultado']])) {
-        $stats[$res['resultado']]++;
-    }
-    $stats['Total']++;
+$heatmapData = [];
+$muestraMap = array_column($muestras, 'descripcion_elemento', 'id');
+$muestraMap[0] = "Evaluación Directa General"; 
+foreach ($muestraMap as $name) {
+    $heatmapData[$name] = ['Bloqueante' => 0, 'Grave' => 0, 'Moderado' => 0, 'Leve' => 0];
 }
-$porcentaje_conformidad = ($stats['Total'] > 0 && $stats['Total'] != $stats['No Aplica']) ? ($stats['Cumple'] / ($stats['Total'] - $stats['No Aplica'])) * 100 : 0;
-
-
-// Obtener hallazgos
-$sql_hallazgos = "SELECT ah.descripcion_hallazgo, ah.recomendacion, ah.prioridad, npc.punto_control_ref, am.descripcion_elemento as muestra_elemento
-                  FROM auditoria_hallazgos ah
-                  JOIN normativa_puntos_control npc ON ah.punto_control_id = npc.id
-                  JOIN auditoria_muestra am ON ah.muestra_id = am.id
-                  WHERE ah.auditoria_id = ?
-                  ORDER BY FIELD(ah.prioridad, 'Crítica', 'Alta', 'Media', 'Baja'), ah.fecha_creacion ASC";
-$stmt_hallazgos = $conn->prepare($sql_hallazgos);
-$stmt_hallazgos->bind_param("i", $auditoria_id);
-$stmt_hallazgos->execute();
-$hallazgos = $stmt_hallazgos->get_result()->fetch_all(MYSQLI_ASSOC);
-$stmt_hallazgos->close();
-
-// Recibir datos de los gráficos (si se envían)
-$chartResultadosData = $_POST['chartResultadosData'] ?? null;
-$chartHallazgosData = $_POST['chartHallazgosData'] ?? null;
-
-// Contar hallazgos por prioridad
-$stats_hallazgos = ['Crítica' => 0, 'Alta' => 0, 'Media' => 0, 'Baja' => 0];
-foreach ($hallazgos as $h) {
-    if (isset($stats_hallazgos[$h['prioridad']])) {
-        $stats_hallazgos[$h['prioridad']]++;
+foreach ($todos_los_hallazgos as $h) {
+    $pageName = $muestraMap[$h['muestra_id']] ?? 'Desconocido';
+    if (isset($heatmapData[$pageName]) && isset($heatmapData[$pageName][$h['severidad']])) {
+        $heatmapData[$pageName][$h['severidad']]++;
     }
 }
+
+// --- Lógica de metricas.php ---
+$total_paginas_muestra = count($muestras);
+$densidad_errores_kpi = ($total_paginas_muestra > 0) ? round($numero_hallazgos_kpi / $total_paginas_muestra, 2) : 0;
+
+$stmt_total_elementos = $conn->prepare("SELECT SUM(apd.num_botones + apd.num_enlaces + apd.num_imagenes + apd.num_formularios + apd.num_campos_entrada + apd.num_elementos_interactivos_js) as total_elementos FROM auditoria_paginas_descripcion apd JOIN auditoria_muestra am ON apd.muestra_id = am.id WHERE am.auditoria_id = ?");
+$stmt_total_elementos->bind_param("i", $auditoria_id);
+$stmt_total_elementos->execute();
+$total_elementos_ui = $stmt_total_elementos->get_result()->fetch_assoc()['total_elementos'] ?? 0;
+$stmt_total_elementos->close();
+
+$densidad_general_errores_kpi = ($total_elementos_ui > 0) ? round(($numero_hallazgos_kpi / $total_elementos_ui) * 100, 2) : 0;
+
+$common_errors_data = [];
+foreach ($todos_los_hallazgos as $h) {
+    if (!empty($h['tipo_error'])) {
+        $common_errors_data[$h['tipo_error']] = ($common_errors_data[$h['tipo_error']] ?? 0) + 1;
+    }
+}
+arsort($common_errors_data);
+$top_10_errors = array_slice($common_errors_data, 0, 10, true);
+
+$page_density_data = [];
+// ... (Esta lógica ya está implícita en el heatmap, se puede re-usar o recalcular si es necesario)
 
 $conn->close();
 
-// Preparar el HTML para Dompdf
-$html = '<!DOCTYPE html>
+// 3. GENERACIÓN DE HTML PARA EL PDF
+
+ob_start();
+?>
+<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <title>Informe de Auditoría</title>
     <style>
-        @page {
-            margin: 30px 40px;
-        }
-        body { font-family: 'Helvetica', sans-serif; color: #333; }
-        h1, h2, h3, h4 { color: #2c3e50; margin-bottom: 0.5em; }
-        h1 { font-size: 24px; }
-        h2 { font-size: 20px; }
-        h3 { font-size: 16px; border-bottom: 1px solid #ccc; padding-bottom: 5px; margin-top: 20px; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 12px; word-wrap: break-word; }
+        body { font-family: sans-serif; margin: 20px; }
+        h1, h2, h3 { color: #333; }
+        h1 { font-size: 28px; text-align: center; margin-bottom: 30px; }
+        h2 { font-size: 22px; border-bottom: 2px solid #eee; padding-bottom: 5px; margin-top: 30px; }
+        .page-break { page-break-after: always; }
+        .kpi-container { display: -webkit-box; display: -ms-flexbox; display: flex; -ms-flex-wrap: wrap; flex-wrap: wrap; margin: 0 -10px; }
+        .kpi-card { -webkit-box-flex: 1; -ms-flex: 1 1 200px; flex: 1 1 200px; border: 1px solid #ccc; border-radius: 5px; padding: 15px; margin: 10px; text-align: center; background-color: #f9f9f9; }
+        .kpi-title { font-size: 16px; font-weight: bold; color: #555; margin-bottom: 10px; }
+        .kpi-value { font-size: 36px; font-weight: bold; color: #111; }
+        .kpi-note { font-size: 12px; color: #777; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 12px; }
         th { background-color: #f2f2f2; font-weight: bold; }
-        .section { margin-bottom: 25px; }
-        .header, .footer { width: 100%; text-align: center; position: fixed; }
-        .header { top: 0px; }
-        .footer { bottom: 0px; font-size: 10px; color: #777; }
-        .pagenum:before { content: counter(page); }
-        .summary-box { background-color: #ecf0f1; border: 1px solid #bdc3c7; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
-        .priority-Critica { border-left: 5px solid #e74c3c; }
-        .priority-Alta { border-left: 5px solid #f39c12; }
-        .priority-Media { border-left: 5px solid #3498db; }
-        .priority-Baja { border-left: 5px solid #95a5a6; }
-        .hallazgo-item { padding-left: 10px; margin-bottom: 15px; }
     </style>
 </head>
-<body>';
+<body>
+    <h1>Informe de Auditoría: <?php echo htmlspecialchars($auditoria['nombre_proyecto']); ?></h1>
+    
+    <h2>Dashboard General</h2>
+    <div class="kpi-container">
+        <div class="kpi-card">
+            <div class="kpi-title">Hallazgos Detectados</div>
+            <div class="kpi-value"><?php echo $numero_hallazgos_kpi; ?></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-title">Cobertura de Páginas</div>
+            <div class="kpi-value"><?php echo $cobertura_paginas_kpi; ?>%</div>
+        </div>
+    </div>
 
-$html .= '<div class="footer">Página <span class="pagenum"></span></div>';
+    <h3>Impacto de Hallazgos (Severidad)</h3>
+    <table>
+        <tr><th>Severidad</th><th>Cantidad</th></tr>
+        <?php foreach($dataSeveridad as $severidad => $cantidad): ?>
+        <tr><td><?php echo htmlspecialchars($severidad); ?></td><td><?php echo $cantidad; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
 
-$html .= '<div class="header">';
-$html .= '<h1>Informe de Auditoría de Accesibilidad</h1>';
-$html .= '</div>';
+    <h3>Estado de Corrección</h3>
+    <table>
+        <tr><th>Estado</th><th>Cantidad</th></tr>
+        <?php foreach($dataEstado as $estado => $cantidad): ?>
+        <tr><td><?php echo htmlspecialchars($estado); ?></td><td><?php echo $cantidad; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
 
-$html .= '<div style="margin-top: 80px;">'; // Main content container
+    <h3>Incidencias por Página y Severidad</h3>
+    <table>
+        <tr><th>Página / Elemento</th><th>Bloqueante</th><th>Grave</th><th>Moderado</th><th>Leve</th></tr>
+        <?php foreach($heatmapData as $pagina => $datos): ?>
+        <tr>
+            <td><?php echo htmlspecialchars($pagina); ?></td>
+            <td><?php echo $datos['Bloqueante']; ?></td>
+            <td><?php echo $datos['Grave']; ?></td>
+            <td><?php echo $datos['Moderado']; ?></td>
+            <td><?php echo $datos['Leve']; ?></td>
+        </tr>
+        <?php endforeach; ?>
+    </table>
 
-$html .= '<div class="section">';
-$html .= '<h2>1. Datos Generales</h2>';
-$html .= '<table>';
-$html .= '<tr><th>Proyecto</th><td>' . htmlspecialchars($auditoria['nombre_proyecto']) . '</td></tr>';
-$html .= '<tr><th>Cliente</th><td>' . htmlspecialchars($auditoria['nombre_cliente']) . '</td></tr>
-<tr><td colspan="2" style="text-align: center;"><a href="http://localhost/audinosv/public/informe_interactivo.php?id=' . $auditoria_id . '" target="_blank">Ver Informe Interactivo Online</a></td></tr>';
-$html .= '<tr><th>Fecha de Solicitud</th><td>' . htmlspecialchars(date('d/m/Y', strtotime($auditoria['fecha_solicitud']))) . '</td></tr>';
-$html .= '<tr><th>Normativa Aplicada</th><td>' . htmlspecialchars($auditoria['normativa']) . '</td></tr>';
-$html .= '</table>';
-$html .= '</div>';
+    <div class="page-break"></div>
 
-$html .= '<div class="section summary-box">';
-$html .= '<h2>2. Resumen Ejecutivo</h2>';
-if ($chartResultadosData && $chartHallazgosData) {
-    $html .= '<div style="text-align:center; margin-bottom: 20px;">';
-    $html .= '<img src="' . $chartResultadosData . '" style="width: 48%; margin-right: 2%;">';
-    $html .= '<img src="' . $chartHallazgosData . '" style="width: 48%;">';
-    $html .= '</div>';
-} else {
-    $html .= '<p><strong>Nivel de Conformidad General:</strong> ' . round($porcentaje_conformidad, 2) . '%</p>';
-    $html .= '<h4>Distribución de Resultados:</h4>';
-    $html .= '<table><tr>';
-    $html .= '<th>Cumple</th><th>No Cumple</th><th>No Aplica</th><th>Total Puntos</th></tr>';
-    $html .= sprintf('<tr><td>%d</td><td>%d</td><td>%d</td><td>%d</td></tr>', $stats['Cumple'], $stats['No Cumple'], $stats['No Aplica'], $stats['Total']);
-    $html .= '</table>';
-    $html .= '<h4>Distribución de No Conformidades por Prioridad:</h4>';
-    $html .= '<table><tr>';
-    $html .= '<th>Crítica</th><th>Alta</th><th>Media</th><th>Baja</th></tr>';
-    $html .= sprintf('<tr><td>%d</td><td>%d</td><td>%d</td><td>%d</td></tr>', $stats_hallazgos['Crítica'], $stats_hallazgos['Alta'], $stats_hallazgos['Media'], $stats_hallazgos['Baja']);
-    $html .= '</table>';
-}
-$html .= '</div>';
+    <h2>Métricas Generales</h2>
+    <div class="kpi-container">
+        <div class="kpi-card">
+            <div class="kpi-title">Errores por Página</div>
+            <div class="kpi-value"><?php echo $densidad_errores_kpi; ?></div>
+            <div class="kpi-note">Total de errores / Páginas auditadas</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-title">Densidad de Errores</div>
+            <div class="kpi-value"><?php echo $densidad_general_errores_kpi; ?>%</div>
+            <div class="kpi-note">Total de errores / Total de elementos UI</div>
+        </div>
+    </div>
 
-$html .= '<div class="section">';
-$html .= '<h2>3. Detalle de No Conformidades (Hallazgos)</h2>';
-if (!empty($hallazgos)) {
-    $html .= '<table>';
-    $html .= '<thead><tr><th>Prioridad</th><th>PC</th><th>Elemento de Muestra</th><th>Descripción</th><th>Recomendación</th></tr></thead>';
-    $html .= '<tbody>';
-    foreach ($hallazgos as $h) {
-        $html .= '<tr>';
-        $html .= '<td class="priority-' . htmlspecialchars($h['prioridad']) . '">' . htmlspecialchars($h['prioridad']) . '</td>';
-        $html .= '<td>' . htmlspecialchars($h['punto_control_ref']) . '</td>';
-        $html .= '<td>' . htmlspecialchars($h['muestra_elemento']) . '</td>';
-        $html .= '<td>' . nl2br(htmlspecialchars($h['descripcion_hallazgo'])) . '</td>';
-        $html .= '<td>' . nl2br(htmlspecialchars($h['recomendacion'])) . '</td>';
-        $html .= '</tr>';
-    }
-    $html .= '</tbody></table>';
-} else {
-    $html .= '<p>¡Excelente! No se encontraron no conformidades en esta auditoría.</p>';
-}
-$html .= '</div>';
+    <h3>Top 10 Errores Comunes</h3>
+    <table>
+        <tr><th>Tipo de Error</th><th>Frecuencia</th></tr>
+        <?php foreach($top_10_errors as $error => $freq): ?>
+        <tr><td><?php echo htmlspecialchars($error); ?></td><td><?php echo $freq; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
 
-$html .= '</div>'; // End main content container
+    <?php
+    // --- INICIO DEL BUCLE POR PÁGINA ---
+    foreach ($muestras as $muestra):
+        $muestra_id = $muestra['id'];
+        $muestra_nombre = $muestra['descripcion_elemento'];
 
-$html .= '</body></html>';
+        // --- Filtrar datos para esta página ---
+        $hallazgos_pagina = array_filter($todos_los_hallazgos, function($h) use ($muestra_id) {
+            return $h['muestra_id'] == $muestra_id;
+        });
 
-// Configurar Dompdf
+        if (empty($hallazgos_pagina)) continue; // Opcional: saltar páginas sin hallazgos
+
+        // --- Recalcular KPIs para esta página ---
+        $numero_hallazgos_pagina = count($hallazgos_pagina);
+
+        $dataSeveridad_pagina = ['Bloqueante' => 0, 'Grave' => 0, 'Moderado' => 0, 'Leve' => 0];
+        $dataEstado_pagina = ['Pendiente' => 0, 'En Corrección' => 0, 'Verificado' => 0];
+        $common_errors_pagina = [];
+        foreach ($hallazgos_pagina as $h) {
+            if (isset($dataSeveridad_pagina[$h['severidad']])) $dataSeveridad_pagina[$h['severidad']]++;
+            if (isset($dataEstado_pagina[$h['estado_hallazgo']])) $dataEstado_pagina[$h['estado_hallazgo']]++;
+            if (!empty($h['tipo_error'])) {
+                $common_errors_pagina[$h['tipo_error']] = ($common_errors_pagina[$h['tipo_error']] ?? 0) + 1;
+            }
+        }
+        arsort($common_errors_pagina);
+        $top_5_errors_pagina = array_slice($common_errors_pagina, 0, 5, true);
+    ?>
+    <div class="page-break"></div>
+    <h2>Análisis de Página: <?php echo htmlspecialchars($muestra_nombre); ?></h2>
+
+    <h3>Dashboard de la Página</h3>
+    <div class="kpi-container">
+        <div class="kpi-card">
+            <div class="kpi-title">Hallazgos en la Página</div>
+            <div class="kpi-value"><?php echo $numero_hallazgos_pagina; ?></div>
+        </div>
+    </div>
+
+    <h4>Impacto de Hallazgos (Severidad)</h4>
+    <table>
+        <tr><th>Severidad</th><th>Cantidad</th></tr>
+        <?php foreach($dataSeveridad_pagina as $severidad => $cantidad): ?>
+        <tr><td><?php echo htmlspecialchars($severidad); ?></td><td><?php echo $cantidad; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+
+    <h4>Estado de Corrección</h4>
+    <table>
+        <tr><th>Estado</th><th>Cantidad</th></tr>
+        <?php foreach($dataEstado_pagina as $estado => $cantidad): ?>
+        <tr><td><?php echo htmlspecialchars($estado); ?></td><td><?php echo $cantidad; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+
+    <h4>Top 5 Errores Comunes en la Página</h4>
+    <table>
+        <tr><th>Tipo de Error</th><th>Frecuencia</th></tr>
+        <?php foreach($top_5_errors_pagina as $error => $freq): ?>
+        <tr><td><?php echo htmlspecialchars($error); ?></td><td><?php echo $freq; ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+    <?php endforeach; // --- FIN DEL BUCLE POR PÁGINA --- ?>
+
+</body>
+</html>
+<?php
+$html = ob_get_clean();
+
+// 4. RENDERIZADO DEL PDF
 $options = new Options();
 $options->set('isHtml5ParserEnabled', true);
 $options->set('isRemoteEnabled', true);
 $dompdf = new Dompdf($options);
-
 $dompdf->loadHtml($html);
-
-// (Opcional) Configurar el tamaño del papel y la orientación
 $dompdf->setPaper('A4', 'portrait');
-
-// Renderizar el HTML como PDF
 $dompdf->render();
-
-// Enviar el PDF al navegador
-$dompdf->stream('informe_auditoria_' . $auditoria['nombre_proyecto'] . '.pdf', ['Attachment' => false]); // Changed to false for easier testing
+$dompdf->stream('informe_auditoria_' . preg_replace('/[^a-zA-Z0-9-]/', '_', $auditoria['nombre_proyecto']) . '.pdf', ['Attachment' => false]);

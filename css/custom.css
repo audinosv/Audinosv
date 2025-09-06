@@ -1,187 +1,128 @@
-.col-custom-width {
-    width: 70%; /* 100% - 15% (left) - 15% (right) = 70% */
-    margin-left: auto;
-    margin-right: auto;
+/* General Body Styles */
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background-color: #f8f9fa; /* Light gray background */
 }
 
-@media (max-width: 767.98px) { /* Bootstrap's 'md' breakpoint is 768px */
-    .col-custom-width {
-        width: 95%; /* 100% - 2.5% (left) - 2.5% (right) = 95% */
+/* Main Content Area */
+#main-content {
+    flex: 1;
+    margin-left: 15%; /* Margin for the main content to not overlap with the nav bar */
+    margin-right: 15%;
+    padding-top: 20px; /* Add some padding at the top */
+}
+
+/* Footer Styles */
+footer {
+    background-color: #343a40; /* Dark background for footer */
+    color: white;
+    padding: 20px 0;
+    width: 100%;
+}
+
+/* Responsive adjustments for smaller screens */
+@media (max-width: 768px) {
+    #main-content {
+        margin-left: 2.5%; /* Reduce margin on smaller screens */
+        margin-right: 2.5%;
     }
 }
 
-/* Estilos para el enlace "Saltar al contenido principal" */
+/* Custom Card Styles */
+.card-custom {
+    border: 1px solid #dee2e6;
+    border-radius: 0.25rem;
+    box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+}
+
+.card-header-custom {
+    background-color: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+    font-weight: bold;
+}
+
+/* Custom Button Styles */
+.btn-primary-custom {
+    background-color: #007bff;
+    border-color: #007bff;
+    color: white;
+}
+
+.btn-primary-custom:hover {
+    background-color: #0056b3;
+    border-color: #0056b3;
+}
+
+/* Dropdown hover */
+.dropdown:hover .dropdown-menu {
+    display: block;
+    margin-top: 0; 
+}
+
+.table-hover tbody tr:hover {
+    background-color: #e7f3ff; /* Light blue hover color */
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.fade-in {
+    animation: fadeIn 1s ease-in-out;
+}
+
+@keyframes fill-progress {
+    from {
+        width: 0%;
+    }
+}
+
+.progress-bar-animated-fill {
+    animation: fill-progress 1s ease-in-out;
+}
+
+/* Skip Link Accessibility */
 .skip-link {
     position: absolute;
-    left: -9999px; /* Ocultar fuera de la pantalla */
-    top: auto;
+    left: -9999px;
     width: 1px;
     height: 1px;
     overflow: hidden;
-    z-index: 9999; /* Asegurar que esté por encima de otros elementos cuando sea visible */
+    top: auto;
 }
 
 .skip-link:focus {
-    position: static; /* Hacerlo visible y parte del flujo normal */
-    width: auto;
-    height: auto;
-    left: auto;
-    top: auto;
-    margin: 10px; /* Añadir un poco de margen para que no esté pegado */
-    padding: 5px 10px;
-    background-color: #007bff; /* Color de fondo para que sea visible */
+    position: absolute; /* Position it absolutely */
+    top: 0; /* Top edge */
+    left: 0; /* Left edge */
+    width: auto; /* Let content define width */
+    height: auto; /* Let content define height */
+    overflow: visible;
+    display: inline-block; /* Make it take only necessary width */
+    padding: 5px 10px; /* Smaller padding */
+    background-color: #007bff;
     color: white;
-    text-decoration: none;
-    border-radius: 5px;
-    outline: 2px solid #0056b3; /* Resaltar el foco */
+    text-decoration: underline; /* Add underline */
+    z-index: 9999;
+    text-align: left; /* Align text to left */
+    margin: 0; /* Remove margins */
+    border-radius: 0; /* Remove border-radius for less button-like look */
 }
 
-/* Estilos para el foco de los elementos del menú de navegación principal */
-#navbarNav .nav-link:focus {
-    color: white !important;
-    outline: 3px solid white; /* Aumentado el grosor del contorno */
-    border-radius: 3px;
-}
-
-/* Estilos para el foco de las pestañas de navegación */
-.nav-tabs .nav-link:focus {
-    outline: 2px solid #0d6efd; /* Color primario de Bootstrap para el foco */
-    outline-offset: 2px;
-    border-radius: 0.25rem;
-}
-
-.nav-tabs .nav-link.active:focus {
-    outline: none; /* El estado activo ya tiene un estilo visual claro */
-}
-
-/* Estilos para el contenido principal */
-#main-content {
-    width: 70%; /* 100% - 15% (left) - 15% (right) = 70% */
-    margin-left: auto;
-    margin-right: auto;
-}
-
-@media (max-width: 767.98px) {
-    #main-content {
-        width: 95%; /* 100% - 2.5% (left) - 2.5% (right) = 95% */
-    }
-}
-
-/* Asegurar que los iconos en los nav-links sean blancos y estén alineados */
-.nav-link .fas {
-    color: white; /* Asegurar que el icono sea blanco */
-    line-height: 1; /* Ajustar la altura de línea para alinear verticalmente */
-}
-
-.nav-link .fa-right-from-bracket {
-    color: white !important; /* Asegurar que el icono de cerrar sesión sea blanco */
-    vertical-align: middle; /* Alinear verticalmente con el texto */
-}
-
-/* Custom styles for dropdown on hover */
-.dropdown:hover > .dropdown-menu {
-    display: block;
-}
-
-.dropdown > .dropdown-toggle:active {
-    /* Prevent dropdown from closing when clicked */
-    pointer-events: none;
-}
-
-/* Estilos para mejorar la visibilidad de los campos de formulario */
-input[type="text"],
-input[type="email"],
-input[type="password"],
-input[type="number"],
-textarea,
-select {
-    border: 3px solid #000; /* Borde más marcado y negro */
-    background-color: #f8f9fa; /* Un fondo ligeramente diferente */
-    padding: .375rem .75rem; /* Espaciado interno similar a Bootstrap */
-    border-radius: .25rem; /* Bordes ligeramente redondeados */
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.075); /* Sombra interna sutil */
-}
-
-/* Estilos para los botones */
-button,
-.btn { /* Incluir la clase .btn de Bootstrap para consistencia */
-    border: 1px solid transparent; /* Borde transparente por defecto */
-    border-radius: .25rem;
-    padding: .375rem .75rem;
-    cursor: pointer;
-    transition: all .15s ease-in-out; /* Transición suave para efectos hover/focus */
-}
-
-/* Estilo para asegurar que la opción "No Seguro" siempre sea visible y con el estilo correcto al seleccionarse */
-.btn-group label[for^="res-no-seguro-"] {
-    display: inline-block !important; /* Asegura que siempre sea visible */
-}
-
-.btn-check:checked + .btn-outline-dark {
-    background-color: #000 !important; /* Fondo negro */
-    color: #fff !important; /* Texto blanco */
-    border-color: #000 !important; /* Borde negro */
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 0 0 3px rgba(0, 0, 0, 0.1) !important; /* Mantener la sombra para que destaque */
-}
-
-/* Estilos para checkboxes */
-input[type="checkbox"] {
-    width: 1.25em; /* Tamaño estándar para checkboxes */
-    height: 1.25em;
-    border: 2px solid #000; /* Borde negro y más marcado */
-    border-radius: .25em; /* Ligeramente redondeado */
-    vertical-align: middle; /* Alineación vertical */
-    appearance: none; /* Eliminar estilos por defecto del navegador */
-    -webkit-appearance: none;
-    background-color: #fff; /* Fondo blanco */
-    cursor: pointer;
-    transition: background-color .15s ease-in-out, border-color .15s ease-in-out, box-shadow .15s ease-in-out;
-}
-
-input[type="checkbox"]:checked {
-    background-color: #007bff; /* Fondo azul cuando está marcado */
-    border-color: #007bff; /* Borde azul cuando está marcado */
-    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='M6 10l3 3l6-6'/%3e%3c/svg%3e"); /* Icono de check blanco */
-    background-size: 100% 100%;
-    background-position: center;
-    background-repeat: no-repeat;
-}
-
-/* Animación para resaltar éxito */
-@keyframes flash-success {
-    0% { background-color: transparent; }
-    50% { background-color: #d4edda; } /* Un verde claro */
-    100% { background-color: transparent; }
-}
-
-.flash-success {
-    animation: flash-success 1.5s ease-out;
-}
-
-/* Notification Bell Styles */
+/* Notification Badge Styling */
 .notification-badge {
     position: absolute;
-    top: 5px;
-    right: 5px;
-    padding: .25em .5em;
-    font-size: .75em;
+    top: -5px; /* Adjust as needed */
+    left: 15px; /* Adjust as needed */
+    padding: .2em .4em; /* Smaller padding */
+    font-size: .75em; /* Smaller font size */
     line-height: 1;
-    border-radius: .375rem;
+    border-radius: .25rem; /* Make it less rounded, more like a small square/rectangle */
 }
-
-@keyframes bell-shake {
-    0% { transform: rotate(0deg); }
-    15% { transform: rotate(5deg); }
-    30% { transform: rotate(-5deg); }
-    45% { transform: rotate(5deg); }
-    60% { transform: rotate(-5deg); }
-    75% { transform: rotate(5deg); }
-    90% { transform: rotate(-5deg); }
-    100% { transform: rotate(0deg); }
-}
-
-.bell-shake {
-    animation: bell-shake 0.8s ease-in-out 3; /* Shake 3 times */
-}
-
-

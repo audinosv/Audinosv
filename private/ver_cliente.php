@@ -7,7 +7,7 @@ header("Referrer-Policy: no-referrer-when-downgrade");
 session_start();
 
 // Si no hay sesión iniciada o no es un auditor, redirigir al login
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol"] !== 'auditor') {
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || !in_array($_SESSION["rol"], ['auditor', 'admin'])) {
     header("location: ../public/login.php");
     exit;
 }
@@ -37,9 +37,10 @@ if ($stmt_cliente = $conn->prepare($sql_cliente)) {
 }
 
 // Obtener contactos del cliente
-$sql_contactos = "SELECT cc.id, cc.nombre_contacto, cc.email_contacto, cc.telefono_contacto, cc.cargo_contacto, u.nombre AS nombre_auditor
+$sql_contactos = "SELECT cc.id, cc.nombre_contacto, cc.email_contacto, r.nombre AS rol_nombre, a.nombre_proyecto
                   FROM clientes_contactos cc
-                  LEFT JOIN usuarios u ON cc.auditor_id = u.id
+                  LEFT JOIN auditorias a ON cc.auditoria_id = a.id
+                  LEFT JOIN roles r ON cc.rol_id = r.id
                   WHERE cc.cliente_id = ?";
 if ($stmt_contactos = $conn->prepare($sql_contactos)) {
     $stmt_contactos->bind_param("i", $cliente_id);
@@ -125,9 +126,8 @@ if (!$cliente) {
                         <tr>
                             <th>Nombre</th>
                             <th>Correo Electrónico</th>
-                            <th>Teléfono</th>
-                            <th>Cargo</th>
-                            <th>Auditor Asociado</th>
+                            <th>Rol en la Auditoría</th>
+                            <th>Auditoría asociada</th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
@@ -136,12 +136,18 @@ if (!$cliente) {
                             <tr>
                                 <td><?php echo htmlspecialchars($contacto['nombre_contacto']); ?></td>
                                 <td><?php echo htmlspecialchars($contacto['email_contacto'] ?: 'N/A'); ?></td>
-                                <td><?php echo htmlspecialchars($contacto['telefono_contacto'] ?: 'N/A'); ?></td>
-                                <td><?php echo htmlspecialchars($contacto['cargo_contacto'] ?: 'N/A'); ?></td>
-                                <td><?php echo htmlspecialchars($contacto['nombre_auditor'] ?: 'General'); ?></td>
+                                <td><?php echo htmlspecialchars($contacto['rol_nombre'] ?: 'N/A'); ?></td>
+                                <td><?php echo htmlspecialchars($contacto['nombre_proyecto'] ?: 'N/A'); ?></td>
                                 <td>
-                                    <a href="editar_contacto.php?id=<?php echo $contacto['id']; ?>&cliente_id=<?php echo $cliente['id']; ?>" class="btn btn-primary btn-sm">Editar</a>
-                                    <a href="eliminar_contacto.php?id=<?php echo $contacto['id']; ?>&cliente_id=<?php echo $cliente['id']; ?>" class="btn btn-danger btn-sm" onclick="return confirm('¿Está seguro de que desea eliminar este contacto?');">Eliminar</a>
+                                    <a href="ver_contacto.php?id=<?php echo $contacto['id']; ?>" class="btn btn-info btn-sm" title="Consultar">
+                                        <i class="fas fa-eye"></i>
+                                    </a>
+                                    <a href="editar_contacto.php?id=<?php echo $contacto['id']; ?>&cliente_id=<?php echo $cliente['id']; ?>" class="btn btn-primary btn-sm" title="Editar">
+                                        <i class="fas fa-pen-to-square"></i>
+                                    </a>
+                                    <a href="eliminar_contacto.php?id=<?php echo $contacto['id']; ?>&cliente_id=<?php echo $cliente['id']; ?>" class="btn btn-danger btn-sm" title="Eliminar" onclick="return confirm('¿Está seguro de que desea eliminar este contacto?');">
+                                        <i class="fas fa-trash"></i>
+                                    </a>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -189,6 +195,7 @@ if (!$cliente) {
         <div class="mt-3">
             <a href="editar_cliente.php?id=<?php echo $cliente['id']; ?>" class="btn btn-primary">Modificar Cliente</a>
             <a href="agregar_contacto.php?cliente_id=<?php echo $cliente['id']; ?>" class="btn btn-success">Agregar Contacto</a>
+            <a href="eliminar_cliente.php?id=<?php echo $cliente['id']; ?>" class="btn btn-danger" onclick="return confirm('¿Estás seguro de que deseas eliminar este cliente? Esta acción es irreversible y solo es posible si el cliente no tiene auditorías asociadas.');">Eliminar Cliente</a>
         </div>
     </main>
 

@@ -7,7 +7,7 @@ header("Referrer-Policy: no-referrer-when-downgrade");
 session_start();
 
 // Si no hay sesión iniciada o no es un auditor, redirigir al login
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol_id"] != 2) {
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || !in_array($_SESSION['rol'], ['auditor', 'admin'])) {
     header("location: ../public/login.php");
     exit;
 }

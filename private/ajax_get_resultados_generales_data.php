@@ -38,7 +38,7 @@ if ($audit_level === 'A') $levels_to_include = ['A'];
 if ($audit_level === 'AA') $levels_to_include = ['A', 'AA'];
 if ($audit_level === 'AAA') $levels_to_include = ['A', 'AA', 'AAA'];
 
-// 2. Count unique 'No Cumple' criteria from auditoria_hallazgos
+// 2. Get all findings for the audit/muestra
 $no_cumple_criteria_ids = [];
 $sql_no_cumple = "SELECT DISTINCT punto_control_id FROM auditoria_hallazgos WHERE auditoria_id = ?";
 $params = [$auditoria_id];
@@ -58,8 +58,6 @@ while ($row = $result_no_cumple->fetch_assoc()) {
     $no_cumple_criteria_ids[] = $row['punto_control_id'];
 }
 $stmt_no_cumple->close();
-
-$count_no_cumple_from_hallazgos = count($no_cumple_criteria_ids);
 
 // 3. Calculate total applicable criteria
 $total_criterios_aplicables = 0;
@@ -103,6 +101,8 @@ $params_eval = [$auditoria_id, $auditoria_id];
 $types_eval = "ii";
 
 if ($muestra_id !== 'all') {
+    // When a specific page is selected, we don't show 'No Evaluado' in the same way.
+    // The context is the page itself, not the entire audit.
     $sql_eval_results = "
         (SELECT r.punto_control_id, r.resultado FROM auditoria_resultados r WHERE r.auditoria_id = ? AND r.muestra_id = ?)
         UNION ALL
@@ -110,6 +110,14 @@ if ($muestra_id !== 'all') {
     ";
     $params_eval = [$auditoria_id, $muestra_id, $auditoria_id, $muestra_id];
     $types_eval = "iiii";
+} else {
+    $sql_eval_results = "
+        (SELECT r.punto_control_id, r.resultado FROM auditoria_resultados r WHERE r.auditoria_id = ?)
+        UNION ALL
+        (SELECT r2.punto_control_id, r2.resultado FROM evaluacion_directa_resultados r2 WHERE r2.auditoria_id = ?)
+    ";
+    $params_eval = [$auditoria_id, $auditoria_id];
+    $types_eval = "ii";
 }
 
 $stmt_eval_results = $conn->prepare($sql_eval_results);
@@ -118,9 +126,26 @@ $stmt_eval_results->execute();
 $result_eval_results = $stmt_eval_results->get_result();
 
 $evaluated_criteria_ids = [];
+$results_by_criteria = [];
 while ($row = $result_eval_results->fetch_assoc()) {
-    $evaluated_criteria_ids[] = $row['punto_control_id']; // Keep track of all evaluated criteria
-    switch ($row['resultado']) {
+    $evaluated_criteria_ids[] = $row['punto_control_id'];
+    $results_by_criteria[$row['punto_control_id']] = $row['resultado'];
+}
+$stmt_eval_results->close();
+
+// 4.5. Consolidate counts
+$final_no_cumple_ids = $no_cumple_criteria_ids;
+$count_cumple = 0;
+$count_no_aplica = 0;
+$count_no_seguro = 0;
+
+foreach ($results_by_criteria as $criterion_id => $resultado) {
+    if (in_array($criterion_id, $final_no_cumple_ids)) {
+        // This criterion has a finding, so it's definitively 'No Cumple'.
+        // We don't need to do anything here as it's already in the list.
+        continue;
+    }
+    switch ($resultado) {
         case 'Cumple':
             $count_cumple++;
             break;
@@ -130,23 +155,38 @@ while ($row = $result_eval_results->fetch_assoc()) {
         case 'No Seguro':
             $count_no_seguro++;
             break;
+        case 'No Cumple':
+            // This case handles 'No Cumple' from results tables that don't have a finding.
+            if (!in_array($criterion_id, $final_no_cumple_ids)) {
+                $final_no_cumple_ids[] = $criterion_id;
+            }
+            break;
     }
 }
-$stmt_eval_results->close();
 
-// Ensure 'No Cumple' from findings takes precedence
-// We need to adjust 'Cumple' count if a 'Cumple' criterion also has a finding
-// This is complex. A simpler approach for the chart is to use the counts directly.
+$count_no_cumple = count(array_unique($final_no_cumple_ids));
 
 // Total evaluated criteria (excluding those with findings, as findings are definitive 'No Cumple')
-$total_evaluated_from_results = $count_cumple + $count_no_aplica + $count_no_seguro;
+$total_evaluated_from_results = $count_cumple + $count_no_aplica + $count_no_seguro + $count_no_cumple;
 
 // 5. Calculate 'No Evaluado'
-$count_no_evaluado = $total_criterios_aplicables - ($count_cumple + $count_no_cumple_from_hallazgos + $count_no_aplica + $count_no_seguro);
-if ($count_no_evaluado < 0) $count_no_evaluado = 0; // Prevent negative values
+if ($muestra_id !== 'all') {
+    // For a specific page, we don't calculate 'No Evaluado' against the grand total.
+    // We just show the results we have for that page.
+    $count_no_evaluado = 0;
+} else {
+    $count_no_evaluado = $total_criterios_aplicables - $total_evaluated_from_results;
+    if ($count_no_evaluado < 0) $count_no_evaluado = 0; // Prevent negative values
+}
 
 $labels = ['Cumple', 'No Cumple', 'No Aplica', 'No Seguro', 'No Evaluado'];
-$data = [$count_cumple, $count_no_cumple_from_hallazgos, $count_no_aplica, $count_no_seguro, $count_no_evaluado];
+// If a specific page is selected, and there are no results, we should show that.
+if ($muestra_id !== 'all' && $total_evaluated_from_results == 0) {
+    $labels = ['Sin resultados para esta página'];
+    $data = [1];
+} else {
+    $data = [$count_cumple, $count_no_cumple, $count_no_aplica, $count_no_seguro, $count_no_evaluado];
+}
 
 $conn->close();
 

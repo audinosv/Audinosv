@@ -7,7 +7,7 @@ header("Referrer-Policy: no-referrer-when-downgrade");
 session_start();
 
 // Si no hay sesión iniciada o no es un auditor, redirigir al login
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol"] !== 'auditor') {
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || !in_array($_SESSION["rol"], ['auditor', 'admin'])) {
     header("location: ../public/login.php");
     exit;
 }
@@ -22,6 +22,8 @@ $contacto = null;
 $error_message = '';
 $success_message = '';
 $auditores = [];
+$roles = [];
+$auditorias = [];
 
 if (!$contacto_id || !$cliente_id) {
     header("location: mis_clientes.php");
@@ -29,7 +31,7 @@ if (!$contacto_id || !$cliente_id) {
 }
 
 // Obtener datos del contacto
-$sql_select_contacto = "SELECT id, cliente_id, auditor_id, nombre_contacto, email_contacto, telefono_contacto, cargo_contacto FROM clientes_contactos WHERE id = ? AND cliente_id = ?";
+$sql_select_contacto = "SELECT id, cliente_id, auditor_id, auditoria_id, rol_id, nombre_contacto, email_contacto, telefono_contacto FROM clientes_contactos WHERE id = ? AND cliente_id = ?";
 if ($stmt_select_contacto = $conn->prepare($sql_select_contacto)) {
     $stmt_select_contacto->bind_param("ii", $contacto_id, $cliente_id);
     $stmt_select_contacto->execute();
@@ -53,12 +55,36 @@ if ($stmt_auditores = $conn->prepare($sql_auditores)) {
     $stmt_auditores->close();
 }
 
+// Obtener la lista de roles
+$sql_roles = "SELECT id, nombre FROM roles WHERE nombre IN ('cliente', 'consultor', 'programador') ORDER BY nombre ASC";
+if ($stmt_roles = $conn->prepare($sql_roles)) {
+    $stmt_roles->execute();
+    $result_roles = $stmt_roles->get_result();
+    while ($row = $result_roles->fetch_assoc()) {
+        $roles[] = $row;
+    }
+    $stmt_roles->close();
+}
+
+// Obtener la lista de auditorías para el cliente
+$sql_auditorias = "SELECT id, nombre_proyecto FROM auditorias WHERE cliente_id = ? ORDER BY nombre_proyecto ASC";
+if ($stmt_auditorias = $conn->prepare($sql_auditorias)) {
+    $stmt_auditorias->bind_param("i", $cliente_id);
+    $stmt_auditorias->execute();
+    $result_auditorias = $stmt_auditorias->get_result();
+    while ($row = $result_auditorias->fetch_assoc()) {
+        $auditorias[] = $row;
+    }
+    $stmt_auditorias->close();
+}
+
 // Procesar el formulario si se ha enviado
 if ($_SERVER["REQUEST_METHOD"] == "POST" && $contacto) {
     $nombre_contacto = trim($_POST['nombre_contacto']);
     $email_contacto = trim($_POST['email_contacto']);
     $telefono_contacto = trim($_POST['telefono_contacto']);
-    $cargo_contacto = trim($_POST['cargo_contacto']);
+    $rol_id = $_POST['rol_id'] === '' ? NULL : (int)$_POST['rol_id'];
+    $auditoria_id = $_POST['auditoria_id'] === '' ? NULL : (int)$_POST['auditoria_id'];
     $auditor_id = $_POST['auditor_id'] === '' ? NULL : (int)$_POST['auditor_id'];
 
     // Validaciones básicas
@@ -66,14 +92,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && $contacto) {
         $error_message = "Por favor, ingrese el nombre del contacto.";
     } else {
         // Actualizar datos en la base de datos
-        $sql_update = "UPDATE clientes_contactos SET nombre_contacto = ?, email_contacto = ?, telefono_contacto = ?, cargo_contacto = ?, auditor_id = ? WHERE id = ?";
+        $sql_update = "UPDATE clientes_contactos SET nombre_contacto = ?, email_contacto = ?, telefono_contacto = ?, rol_id = ?, auditoria_id = ?, auditor_id = ? WHERE id = ?";
         if ($stmt_update = $conn->prepare($sql_update)) {
-            // Manejar el caso de auditor_id NULL
-            if ($auditor_id === NULL) {
-                $stmt_update->bind_param("ssssii", $nombre_contacto, $email_contacto, $telefono_contacto, $cargo_contacto, $auditor_id, $contacto_id);
-            } else {
-                $stmt_update->bind_param("ssssii", $nombre_contacto, $email_contacto, $telefono_contacto, $cargo_contacto, $auditor_id, $contacto_id);
-            }
+            $stmt_update->bind_param("sssiiii", $nombre_contacto, $email_contacto, $telefono_contacto, $rol_id, $auditoria_id, $auditor_id, $contacto_id);
             
             if ($stmt_update->execute()) {
                 $success_message = "Contacto actualizado correctamente.";
@@ -133,8 +154,22 @@ $conn->close();
                     <input type="text" class="form-control" id="telefono_contacto" name="telefono_contacto" value="<?php echo htmlspecialchars($contacto['telefono_contacto'] ?? ''); ?>">
                 </div>
                 <div class="mb-3">
-                    <label for="cargo_contacto" class="form-label">Cargo del Contacto (Opcional)</label>
-                    <input type="text" class="form-control" id="cargo_contacto" name="cargo_contacto" value="<?php echo htmlspecialchars($contacto['cargo_contacto'] ?? ''); ?>">
+                    <label for="rol_id" class="form-label">Rol del Contacto (Opcional)</label>
+                    <select class="form-select" id="rol_id" name="rol_id">
+                        <option value="">-- No Asignado --</option>
+                        <?php foreach ($roles as $rol): ?>
+                            <option value="<?php echo htmlspecialchars($rol['id']); ?>" <?php echo ($contacto['rol_id'] == $rol['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($rol['nombre']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label for="auditoria_id" class="form-label">Auditoría Asociada (Opcional)</label>
+                    <select class="form-select" id="auditoria_id" name="auditoria_id">
+                        <option value="">-- Ninguna --</option>
+                        <?php foreach ($auditorias as $auditoria): ?>
+                            <option value="<?php echo htmlspecialchars($auditoria['id']); ?>" <?php echo ($contacto['auditoria_id'] == $auditoria['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($auditoria['nombre_proyecto']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
                 <div class="mb-3">
                     <label for="auditor_id" class="form-label">Auditor Asociado (Opcional)</label>

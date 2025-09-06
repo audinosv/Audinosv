@@ -19,8 +19,8 @@ $auditoria_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($auditoria_id === 0) die("Error: ID de auditoría no válido.");
 
 // Obtener info de la auditoría (incluyendo nivel, normativa y version) y verificar pertenencia
-$stmt = $conn->prepare("SELECT nombre_proyecto, nivel_conformidad, normativa, normativa_version FROM auditorias WHERE id = ? AND cliente_id = ?");
-$stmt->bind_param("ii", $auditoria_id, $cliente_id);
+$stmt = $conn->prepare("SELECT nombre_proyecto, elementos_totales, elementos_a_auditar, active_audit_tab, normativa, normativa_version, nivel_conformidad FROM auditorias WHERE id = ?");
+$stmt->bind_param("i", $auditoria_id);
 $stmt->execute();
 $auditoria = $stmt->get_result()->fetch_assoc();
 $stmt->close();
@@ -59,7 +59,7 @@ $stmt_resultados_full->close();
 // 3. Obtener TODOS los hallazgos con todos sus datos relevantes
 $todos_los_hallazgos = [];
 $stmt_hallazgos_full = $conn->prepare("
-    SELECT h.muestra_id, h.severidad, h.estado_hallazgo, h.fecha_creacion, h.fecha_verificacion, npc.principio, npc.pauta
+    SELECT h.muestra_id, h.severidad, h.estado_hallazgo, h.fecha_creacion, h.fecha_verificacion, npc.principio, npc.pauta, h.tipo_error
     FROM auditoria_hallazgos h
     LEFT JOIN normativa_puntos_control npc ON h.punto_control_id = npc.id
     WHERE h.auditoria_id = ?
@@ -151,18 +151,118 @@ $proporcion_cumplidos_kpi = ($total_criterios_aplicables > 0) ? round(($cumplido
 $numero_hallazgos_kpi = count($todos_los_hallazgos);
 
 // Métrica 3: Cobertura de las páginas auditadas
-$paginas_evaluadas_count = 0;
-$total_paginas_muestra = count($muestras);
+$cobertura_paginas_kpi = ($auditoria['elementos_a_auditar'] > 0) ? round(($auditoria['elementos_totales'] / $auditoria['elementos_a_auditar']) * 100, 2) : 0;
 
-$muestras_evaluadas_ids = [];
-foreach ($todos_los_resultados as $res) {
-    if ($res['muestra_id'] !== 0) { // Excluir 'Evaluación Directa General'
-        $muestras_evaluadas_ids[$res['muestra_id']] = true;
+
+
+// Lógica para calcular el User Impact Score (UIS)
+$user_impact_score = 0;
+$uis_data_for_chart = []; // To store UIS for each tipo_error > 0
+
+// Severity mapping
+$severidad_map = [
+    'Bloqueante' => 4,
+    'Grave' => 3,
+    'Moderado' => 2,
+    'Leve' => 1,
+    'Crítica' => 4, // Fallback for old values
+    'Alta' => 3,
+    'Media' => 2,
+    'Baja' => 1
+];
+
+// 1. Obtener frecuencia de tipo_error y severidad de auditoria_hallazgos
+$hallazgos_por_tipo_error = [];
+foreach($todos_los_hallazgos as $hallazgo) {
+    if (!empty($hallazgo['tipo_error'])) {
+        $key = $hallazgo['tipo_error'] . '|' . $hallazgo['severidad'];
+        if (!isset($hallazgos_por_tipo_error[$key])) {
+            $hallazgos_por_tipo_error[$key] = ['tipo_error' => $hallazgo['tipo_error'], 'severidad' => $hallazgo['severidad'], 'frecuencia' => 0];
+        }
+        $hallazgos_por_tipo_error[$key]['frecuencia']++;
     }
 }
-$paginas_evaluadas_count = count($muestras_evaluadas_ids);
 
-$cobertura_paginas_kpi = ($total_paginas_muestra > 0) ? round(($paginas_evaluadas_count / $total_paginas_muestra) * 100, 2) : 0;
+// 2. Obtener cobertura de la tabla Cobertura
+$cobertura_por_tipo_error = [];
+$stmt_cobertura = $conn->prepare("SELECT tipo_error, cobertura FROM Cobertura");
+$stmt_cobertura->execute();
+$result_cobertura = $stmt_cobertura->get_result();
+while ($row = $result_cobertura->fetch_assoc()) {
+    $cobertura_por_tipo_error[$row['tipo_error']] = $row['cobertura'];
+}
+$stmt_cobertura->close();
+
+// 3. Calcular UIS para cada tipo_error y el total
+foreach ($hallazgos_por_tipo_error as $hallazgo) {
+    $tipo_error = $hallazgo['tipo_error'];
+    $severidad_text = $hallazgo['severidad'];
+    $frecuencia = $hallazgo['frecuencia'];
+
+    $severidad_num = $severidad_map[$severidad_text] ?? 0; // Get numerical severity
+
+    $cobertura = $cobertura_por_tipo_error[$tipo_error] ?? 0; // Get coverage
+
+    $uis_individual = $severidad_num * $frecuencia * $cobertura;
+
+    if ($uis_individual > 0) {
+        $uis_data_for_chart[$tipo_error] = ($uis_data_for_chart[$tipo_error] ?? 0) + $uis_individual;
+    }
+    $user_impact_score += $uis_individual;
+}
+
+// Round individual UIS values for chart
+foreach ($uis_data_for_chart as $key => $value) {
+    $uis_data_for_chart[$key] = round($value, 2);
+}
+
+// Sort UIS data for chart
+asort($uis_data_for_chart);
+
+// Lógica para los errores más comunes
+$common_errors_data = [];
+foreach($todos_los_hallazgos as $hallazgo) {
+    if (!empty($hallazgo['tipo_error'])) {
+        $common_errors_data[$hallazgo['tipo_error']] = ($common_errors_data[$hallazgo['tipo_error']] ?? 0) + 1;
+    }
+}
+asort($common_errors_data); // Sort in ascending order
+$top_5_errors = array_slice($common_errors_data, 0, 5, true);
+
+// 7. Datos para la Densidad de Errores
+$densidadData = [];
+$densidadLabels = [];
+$sql_densidad = "
+    SELECT 
+        am.descripcion_elemento,
+        (apd.num_botones + apd.num_enlaces + apd.num_imagenes + apd.num_formularios + apd.num_campos_entrada + apd.num_elementos_interactivos_js) AS numero_elementos_ui,
+        COUNT(ah.id) AS total_hallazgos
+    FROM auditoria_muestra am
+    LEFT JOIN auditoria_paginas_descripcion apd ON am.id = apd.muestra_id
+    LEFT JOIN auditoria_hallazgos ah ON am.id = ah.muestra_id
+    WHERE am.auditoria_id = ?
+    GROUP BY am.id, am.descripcion_elemento, numero_elementos_ui
+    ORDER BY am.descripcion_elemento;
+";
+
+$stmt_densidad = $conn->prepare($sql_densidad);
+if ($stmt_densidad) {
+    $stmt_densidad->bind_param("i", $auditoria_id);
+    $stmt_densidad->execute();
+    $result_densidad = $stmt_densidad->get_result();
+
+    while ($row = $result_densidad->fetch_assoc()) {
+        $densidadLabels[] = $row['descripcion_elemento'];
+        if (!empty($row['numero_elementos_ui']) && $row['numero_elementos_ui'] > 0) {
+            $densidad = ($row['total_hallazgos'] / $row['numero_elementos_ui']) * 100;
+            $densidadData[] = round($densidad, 2);
+        } else {
+            $densidadData[] = 0;
+        }
+    }
+    $stmt_densidad->close();
+}
+
 
 $conn->close();
 ?>
@@ -191,7 +291,9 @@ $conn->close();
     <main id="main-content" class="container my-5">
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h2 class="mb-0">Dashboard: <?php echo htmlspecialchars($auditoria['nombre_proyecto']); ?></h2>
-            <a href="cliente_ver_auditorias.php" class="btn btn-secondary">Volver</a>
+            <a href="metricas.php?id=<?php echo $auditoria_id; ?>" class="btn btn-primary" style="margin-right: 5em;">Ver métricas</a>
+            <a href="generar_informe.php?id=<?php echo $auditoria_id; ?>" class="btn btn-success">Generar Informe</a>
+            
         </div>
 
         <div class="card mb-4">
@@ -207,7 +309,7 @@ $conn->close();
         </div>
 
         <div class="row mb-4">
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <div class="card text-center">
                     <div class="card-body">
                         <h5 class="card-title">Criterios Cumplidos</h5>
@@ -216,7 +318,7 @@ $conn->close();
                     </div>
                 </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <div class="card text-center">
                     <div class="card-body">
                         <h5 class="card-title">Hallazgos Detectados</h5>
@@ -224,11 +326,20 @@ $conn->close();
                     </div>
                 </div>
             </div>
-            <div class="col-md-4" id="kpi-cobertura-paginas">
+            <div class="col-md-3" id="kpi-cobertura-paginas">
                 <div class="card text-center">
                     <div class="card-body">
                         <h5 class="card-title">Cobertura de Páginas</h5>
                         <p class="card-text display-4"><?php echo htmlspecialchars($cobertura_paginas_kpi); ?>%</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card text-center">
+                    <div class="card-body">
+                        <h5 class="card-title">User Impact Score (UIS)</h5>
+                        <p class="card-text display-4"><?php echo round($user_impact_score, 2); ?></p>
+                        <small class="text-muted">Sumatorio de Severidad * Frecuencia * Cobertura</small>
                     </div>
                 </div>
             </div>
@@ -241,7 +352,10 @@ $conn->close();
             <div class="col-lg-6 mb-4"><div class="card h-100 chart-card" id="card-severidad"><div class="card-header"><h5 class="mb-0">Impacto de Hallazgos (Severidad)</h5></div><div class="card-body"><canvas id="chartSeveridad"></canvas></div></div></div>
             <div class="col-lg-6 mb-4"><div class="card h-100 chart-card" id="card-estado"><div class="card-header"><h5 class="mb-0">Estado de Corrección de Hallazgos</h5></div><div class="card-body"><canvas id="chartEstadoHallazgos"></canvas></div></div></div>
             <div class="col-lg-6 mb-4"><div class="card h-100 chart-card" id="card-timeline"><div class="card-header"><div class="d-flex justify-content-between align-items-center"><h5 class="mb-0">Línea Temporal de Hallazgos</h5><div><label for="filtroTiempoHallazgos" class="visually-hidden">Filtrar por tiempo</label><select id="filtroTiempoHallazgos" class="form-select form-select-sm w-auto"><option value="historico" selected>Histórico</option><option value="dia">Último Día</option><option value="semana">Última Semana</option><option value="quincena">Última Quincena</option><option value="mes">Último Mes</option></select></div></div></div><div class="card-body"><canvas id="chartTimeline"></canvas></div></div></div>
-            <div class="col-12 mb-4"><div class="card h-100 chart-card" id="card-heatmap"><div class="card-header"><h5 class="mb-0">Incidencias por Página y Severidad</h5></div><div class="card-body table-responsive"><table class="table table-bordered text-center"><thead><tr><th scope="col" class="text-start">Página / Elemento</th><th scope="col">Crítica</th><th scope="col">Alta</th><th scope="col">Media</th><th scope="col">Baja</th></tr></thead><tbody id="heatmap-body"></tbody></table></div></div></div>
+            <div class="col-lg-6 mb-4"><div class="card h-100 chart-card" id="card-uis"><div class="card-header"><h5 class="mb-0">User Impact Score (UIS) por Tipo de Error</h5></div><div class="card-body"><canvas id="chartUis"></canvas></div></div></div>
+            <div class="col-lg-6 mb-4"><div class="card h-100 chart-card" id="card-errores-comunes"><div class="card-header"><h5 class="mb-0">Errores Más Comunes</h5></div><div class="card-body"><canvas id="chartErroresComunes"></canvas></div></div></div>
+            <div class="col-12 mb-4"><div class="card h-100 chart-card" id="card-error-density"><div class="card-header"><h5 class="mb-0">Densidad de Errores por Página</h5></div><div class="card-body"><canvas id="errorDensityChart"></canvas></div></div></div>
+            <div class="col-12 mb-4"><div class="card h-100 chart-card" id="card-heatmap"><div class="card-header"><h5 class="mb-0">Incidencias por Página y Severidad</h5></div><div class="card-body table-responsive"><table class="table table-bordered text-center"><thead><tr><th scope="col" class="text-start">Página / Elemento</th><th scope="col">Bloqueante</th><th scope="col">Grave</th><th scope="col">Moderado</th><th scope="col">Leve</th></tr></thead><tbody id="heatmap-body"></tbody></table></div></div></div>
         </div>
     </main>
 
@@ -275,17 +389,20 @@ $conn->close();
     </div>
 
     <script>
-    console.log('JavaScript block loaded.'); // Test message
     document.addEventListener('DOMContentLoaded', function () {
         const todosLosResults = <?php echo json_encode($todos_los_resultados); ?>;
         const todosLosHallazgos = <?php echo json_encode($todos_los_hallazgos); ?>;
         const resultadosPorNivel = <?php echo json_encode($resultados_por_nivel); ?>;
         const muestras = <?php echo json_encode($muestras); ?>;
+        const uisDataForChart = <?php echo json_encode($uis_data_for_chart); ?>;
+        const top5Errores = <?php echo json_encode($top_5_errors); ?>;
+        const densidadData = <?php echo json_encode($densidadData ?? []); ?>;
+        const densidadLabels = <?php echo json_encode($densidadLabels ?? []); ?>;
         const auditConformityLevel = '<?php echo $auditoria['nivel_conformidad']; ?>';
         const totalNoEvaluados = <?php echo $no_evaluados; ?>;
         const labelsPrincipios = ['Perceptible', 'Operable', 'Comprensible', 'Robusto'];
 
-        let chartResultados, chartHallazgos, chartNiveles, chartSeveridad, chartEstadoHallazgos, chartTimeline, modalChart = null;
+        let chartResultados, chartHallazgos, chartNiveles, chartSeveridad, chartEstadoHallazgos, chartTimeline, chartUis, chartErroresComunes, errorDensityChart, modalChart = null;
         const bsModal = new bootstrap.Modal(document.getElementById('chartModal'));
 
         function initCharts() {
@@ -297,7 +414,7 @@ $conn->close();
             chartResultados = new Chart(document.getElementById('chartResultados').getContext('2d'), { type: 'doughnut', data: { labels: ['Cumple', 'No Cumple', 'No Aplica', 'No Seguro', 'No Evaluado'], datasets: [{ data: [], backgroundColor: ['#28a745', '#dc3545', '#000000', '#ffc107', '#6c757d'] }] }, options: options });
             chartHallazgos = new Chart(document.getElementById('chartHallazgos').getContext('2d'), { type: 'bar', data: { labels: [], datasets: [{ label: 'Nº de Hallazgos', data: [], backgroundColor: '#007bff' }] }, options: { ...barOptions, plugins: { legend: { display: false } } } });
             chartNiveles = new Chart(document.getElementById('chartNiveles').getContext('2d'), { type: 'bar', data: { labels: [], datasets: [] }, options: stackedBarOptions });
-            chartSeveridad = new Chart(document.getElementById('chartSeveridad').getContext('2d'), { type: 'doughnut', data: { labels: ['Crítica', 'Alta', 'Media', 'Baja'], datasets: [{ data: [], backgroundColor: ['#7c1c25', '#dc3545', '#ffc107', '#198754'] }] }, options: options });
+            chartSeveridad = new Chart(document.getElementById('chartSeveridad').getContext('2d'), { type: 'doughnut', data: { labels: ['Bloqueante', 'Grave', 'Moderado', 'Leve'], datasets: [{ data: [], backgroundColor: ['#7c1c25', '#dc3545', '#ffc107', '#198754'] }] }, options: options });
             chartEstadoHallazgos = new Chart(document.getElementById('chartEstadoHallazgos').getContext('2d'), { type: 'pie', data: { labels: ['Pendiente', 'En Corrección', 'Verificado'], datasets: [{ data: [], backgroundColor: ['#ffc107', '#0dcaf0', '#198754'] }] }, options: options });
             chartTimeline = new Chart(document.getElementById('chartTimeline').getContext('2d'), {
                 type: 'line',
@@ -309,6 +426,67 @@ $conn->close();
                     ]
                 },
                 options: lineOptions
+            });
+            chartUis = new Chart(document.getElementById('chartUis').getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: Object.keys(uisDataForChart),
+                    datasets: [{
+                        label: 'UIS',
+                        data: Object.values(uisDataForChart),
+                        backgroundColor: '#6f42c1'
+                    }]
+                },
+                options: {
+                    ...barOptions,
+                    indexAxis: 'y',
+                    plugins: { legend: { display: false } }
+                }
+            });
+            chartErroresComunes = new Chart(document.getElementById('chartErroresComunes').getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: Object.keys(top5Errores),
+                    datasets: [{
+                        label: 'Nº de Hallazgos',
+                        data: Object.values(top5Errores),
+                        backgroundColor: '#fd7e14' // Orange color
+                    }]
+                },
+                options: {
+                    ...barOptions,
+                    indexAxis: 'y',
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+             // New Error Density Chart
+            errorDensityChart = new Chart(document.getElementById('errorDensityChart').getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: densidadLabels,
+                    datasets: [{
+                        label: 'Densidad de Errores (por 100 elementos)',
+                        data: densidadData,
+                        backgroundColor: '#17a2b8' // Teal color
+                    }]
+                },
+                options: {
+                    ...barOptions,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Errores por 100 Elementos UI'
+                            }
+                        }
+                    }
+                }
             });
         }
 
@@ -357,18 +535,13 @@ $conn->close();
             const hallazgosFiltrados = muestraIdFiltro === 'all' ? todosLosHallazgos : todosLosHallazgos.filter(h => h.muestra_id == muestraIdFiltro);
 
             // Chart 1 (Resultados Generales)
-            console.log('--- Chart 1 (Resultados Generales) Debug ---');
-            console.log('muestraIdFiltro:', muestraIdFiltro);
-            fetch('ajax_get_resultados_generales_data.php?auditoria_id=<?php echo $auditoria_id; ?>&muestra_id=' + muestraIdFiltro)
-                .then(response => response.json())
-                .then(data => {
-                    console.log('Data for Chart 1 from AJAX:', data);
-                    chartResultados.data.labels = data.labels;
-                    chartResultados.data.datasets[0].data = data.data;
-                    chartResultados.update();
-                })
-                .catch(error => console.error('Error fetching Chart 1 data:', error));
-            console.log('--- End Chart 1 Debug ---');
+            const dataResultados = { 'Cumple': 0, 'No Cumple': 0, 'No Aplica': 0, 'No Seguro': 0 };
+            resultadosFiltrados.forEach(r => { if (dataResultados[r.resultado] !== undefined) { dataResultados[r.resultado]++; } });
+            const totalEvaluadosFiltro = resultadosFiltrados.length;
+            const totalCriteriosFiltro = muestraIdFiltro === 'all' ? <?php echo $total_criterios_aplicables; ?> : totalEvaluadosFiltro;
+            const noEvaluadosFiltro = Math.max(0, totalCriteriosFiltro - totalEvaluadosFiltro);
+            chartResultados.data.datasets[0].data = [dataResultados.Cumple, dataResultados['No Cumple'], dataResultados['No Aplica'], dataResultados['No Seguro'], noEvaluadosFiltro];
+            chartResultados.update();
             
             // Chart 2
             if (groupBy === 'principio') { const dataHallazgosPrincipio = { 'Perceptible': 0, 'Operable': 0, 'Comprensible': 0, 'Robusto': 0 }; hallazgosFiltrados.forEach(h => { let principioKey = h.principio; if (principioKey && principioKey.includes('.')) { principioKey = principioKey.substring(principioKey.indexOf(' ') + 1); } if (dataHallazgosPrincipio[principioKey] !== undefined) { dataHallazgosPrincipio[principioKey]++; } }); chartHallazgos.data.labels = labelsPrincipios; chartHallazgos.data.datasets[0].data = labelsPrincipios.map(p => dataHallazgosPrincipio[p]); } else { const dataHallazgosPauta = {}; hallazgosFiltrados.forEach(h => { if (h.pauta) { dataHallazgosPauta[h.pauta] = (dataHallazgosPauta[h.pauta] || 0) + 1; } }); chartHallazgos.data.labels = Object.keys(dataHallazgosPauta); chartHallazgos.data.datasets[0].data = Object.values(dataHallazgosPauta); } chartHallazgos.update();
@@ -377,13 +550,13 @@ $conn->close();
             const dataNiveles = { 'A': { 'Cumple': 0, 'No Cumple': 0 }, 'AA': { 'Cumple': 0, 'No Cumple': 0 }, 'AAA': { 'Cumple': 0, 'No Cumple': 0 } }; resultadosPorNivel.forEach(r => { if (dataNiveles[r.nivel_conformidad]) { let resultado = r.resultado; if (resultado === 'No Seguro') resultado = 'No Cumple'; if (resultado === 'Cumple' || resultado === 'No Cumple') { dataNiveles[r.nivel_conformidad][resultado]++; } } }); let labelsNiveles = ['A', 'AA', 'AAA']; let cumpleData = [dataNiveles.A.Cumple, dataNiveles.AA.Cumple, dataNiveles.AAA.Cumple]; let noCumpleData = [dataNiveles.A['No Cumple'], dataNiveles.AA['No Cumple'], dataNiveles.AAA['No Cumple']]; if (auditConformityLevel === 'A') { labelsNiveles = ['A']; cumpleData = [cumpleData[0]]; noCumpleData = [noCumpleData[0]]; } else if (auditConformityLevel === 'AA') { labelsNiveles = ['A', 'AA']; cumpleData = cumpleData.slice(0, 2); noCumpleData = noCumpleData.slice(0, 2); } chartNiveles.data.labels = labelsNiveles; chartNiveles.data.datasets = [ { label: 'Cumple', data: cumpleData, backgroundColor: '#28a745' }, { label: 'No Cumple', data: noCumpleData, backgroundColor: '#dc3545' } ]; chartNiveles.update();
             
             // Chart 4
-            const dataSeveridad = { 'Crítica': 0, 'Alta': 0, 'Media': 0, 'Baja': 0 }; hallazgosFiltrados.forEach(h => { if (dataSeveridad[h.severidad] !== undefined) { dataSeveridad[h.severidad]++; } }); chartSeveridad.data.datasets[0].data = [ dataSeveridad.Crítica, dataSeveridad.Alta, dataSeveridad.Media, dataSeveridad.Baja ]; chartSeveridad.update();
+            const dataSeveridad = { 'Bloqueante': 0, 'Grave': 0, 'Moderado': 0, 'Leve': 0 }; hallazgosFiltrados.forEach(h => { if (dataSeveridad[h.severidad] !== undefined) { dataSeveridad[h.severidad]++; } }); chartSeveridad.data.datasets[0].data = [ dataSeveridad.Bloqueante, dataSeveridad.Grave, dataSeveridad.Moderado, dataSeveridad.Leve ]; chartSeveridad.update();
             
             // Chart 5
             const dataEstado = { 'Pendiente': 0, 'En Corrección': 0, 'Verificado': 0 }; hallazgosFiltrados.forEach(h => { if (dataEstado[h.estado_hallazgo] !== undefined) { dataEstado[h.estado_hallazgo]++; } }); chartEstadoHallazgos.data.datasets[0].data = [ dataEstado.Pendiente, dataEstado['En Corrección'], dataEstado.Verificado ]; chartEstadoHallazgos.update();
             
             // Heatmap
-            const heatmapBody = document.getElementById('heatmap-body'); heatmapBody.innerHTML = ''; const heatmapData = {}; const muestraMap = Object.fromEntries(muestras.map(m => [m.id, m.descripcion_elemento])); if (!muestraMap[0]) { muestraMap[0] = "Evaluación Directa General"; } for (const id in muestraMap) { heatmapData[muestraMap[id]] = { 'Crítica': 0, 'Alta': 0, 'Media': 0, 'Baja': 0 }; } todosLosHallazgos.forEach(h => { const pageName = muestraMap[h.muestra_id]; if (pageName && heatmapData[pageName] && heatmapData[pageName][h.severidad] !== undefined) { heatmapData[pageName][h.severidad]++; } }); for (const pageName in heatmapData) { const severities = heatmapData[pageName]; const row = document.createElement('tr'); const getColor = (value) => { if (value === 0) return 'transparent'; const alpha = Math.min(0.2 + (value / 10), 1); return `rgba(220, 53, 69, ${alpha})`; }; row.innerHTML = `<td class="text-start">${pageName}</td><td style="background-color: ${getColor(severities.Crítica)}">${severities.Crítica}</td><td style="background-color: ${getColor(severities.Alta)}">${severities.Alta}</td><td style="background-color: ${getColor(severities.Media)}">${severities.Media}</td><td style="background-color: ${getColor(severities.Baja)}">${severities.Baja}</td>`; heatmapBody.appendChild(row); }
+            const heatmapBody = document.getElementById('heatmap-body'); heatmapBody.innerHTML = ''; const heatmapData = {}; const muestraMap = Object.fromEntries(muestras.map(m => [m.id, m.descripcion_elemento])); if (!muestraMap[0]) { muestraMap[0] = "Evaluación Directa General"; } for (const id in muestraMap) { heatmapData[muestraMap[id]] = { 'Bloqueante': 0, 'Grave': 0, 'Moderado': 0, 'Leve': 0 }; } todosLosHallazgos.forEach(h => { const pageName = muestraMap[h.muestra_id]; if (pageName && heatmapData[pageName] && heatmapData[pageName][h.severidad] !== undefined) { heatmapData[pageName][h.severidad]++; } }); for (const pageName in heatmapData) { const severities = heatmapData[pageName]; const row = document.createElement('tr'); const getColor = (value) => { if (value === 0) return 'transparent'; const alpha = Math.min(0.2 + (value / 10), 1); return `rgba(220, 53, 69, ${alpha})`; }; row.innerHTML = `<td class="text-start">${pageName}</td><td style="background-color: ${getColor(severities.Bloqueante)}">${severities.Bloqueante}</td><td style="background-color: ${getColor(severities.Grave)}">${severities.Grave}</td><td style="background-color: ${getColor(severities.Moderado)}">${severities.Moderado}</td><td style="background-color: ${getColor(severities.Leve)}">${severities.Leve}</td>`; heatmapBody.appendChild(row); }
             
             // Chart 7 (Línea Temporal de Hallazgos)
             const filtroTiempo = document.getElementById('filtroTiempoHallazgos').value;
@@ -396,6 +569,20 @@ $conn->close();
                     chartTimeline.update();
                 })
                 .catch(error => console.error('Error fetching timeline data:', error));
+
+            // Chart Errores Comunes
+            const commonErrorsFiltered = {};
+            hallazgosFiltrados.forEach(h => {
+                if (h.tipo_error) {
+                    commonErrorsFiltered[h.tipo_error] = (commonErrorsFiltered[h.tipo_error] || 0) + 1;
+                }
+            });
+            const sortedCommonErrors = Object.entries(commonErrorsFiltered).sort(([,a],[,b]) => a-b);
+            const top5ErroresFiltered = sortedCommonErrors.slice(0, 5);
+
+            chartErroresComunes.data.labels = top5ErroresFiltered.map(e => e[0]);
+            chartErroresComunes.data.datasets[0].data = top5ErroresFiltered.map(e => e[1]);
+            chartErroresComunes.update();
 
             // Toggle visibility of "Cobertura de Páginas" KPI
             const coberturaPaginasKpi = document.getElementById('kpi-cobertura-paginas');
@@ -423,10 +610,41 @@ $conn->close();
         document.getElementById('card-severidad').addEventListener('click', () => showChartModal(chartSeveridad, 'Impacto de Hallazgos (Severidad)'));
         document.getElementById('card-estado').addEventListener('click', () => showChartModal(chartEstadoHallazgos, 'Estado de Corrección de Hallazgos'));
         document.getElementById('card-timeline').addEventListener('click', () => showChartModal(chartTimeline, 'Línea Temporal de Hallazgos'));
-        document.getElementById('card-heatmap').addEventListener('click', () => {
-            const heatmapBody = document.getElementById('heatmap-body');
-            let summary = '<div class="table-responsive"><table class="table table-sm table-bordered">' + heatmapBody.parentElement.querySelector('thead').outerHTML + heatmapBody.outerHTML + '</table></div>';
-            showChartModal(null, 'Incidencias por Página y Severidad', summary, true);
+        document.getElementById('card-uis').addEventListener('click', () => showChartModal(chartUis, 'User Impact Score (UIS) por Tipo de Error'));
+        document.getElementById('card-error-density').addEventListener('click', () => showChartModal(errorDensityChart, 'Densidad de Errores por Página'));
+        document.getElementById('card-errores-comunes').addEventListener('click', () => {
+            const commonErrorsAll = {};
+            todosLosHallazgos.forEach(h => {
+                if (h.tipo_error) {
+                    commonErrorsAll[h.tipo_error] = (commonErrorsAll[h.tipo_error] || 0) + 1;
+                }
+            });
+            const sortedCommonErrorsAll = Object.entries(commonErrorsAll).sort(([,a],[,b]) => a-b);
+
+            // Temporarily update chart for modal view
+            chartErroresComunes.data.labels = sortedCommonErrorsAll.map(e => e[0]);
+            chartErroresComunes.data.datasets[0].data = sortedCommonErrorsAll.map(e => e[1]);
+            chartErroresComunes.update();
+
+            showChartModal(chartErroresComunes, 'Todos los Errores Comunes');
+
+            // Revert chart data after modal is closed
+            const modal = document.getElementById('chartModal');
+            modal.addEventListener('hidden.bs.modal', () => {
+                const hallazgosFiltrados = document.getElementById('filtroMuestra').value === 'all' ? todosLosHallazgos : todosLosHallazgos.filter(h => h.muestra_id == document.getElementById('filtroMuestra').value);
+                const commonErrorsFilteredRevert = {};
+                hallazgosFiltrados.forEach(h => {
+                    if (h.tipo_error) {
+                        commonErrorsFilteredRevert[h.tipo_error] = (commonErrorsFilteredRevert[h.tipo_error] || 0) + 1;
+                    }
+                });
+                const sortedCommonErrorsRevert = Object.entries(commonErrorsFilteredRevert).sort(([,a],[,b]) => a-b);
+                const top5ErroresFilteredRevert = sortedCommonErrorsRevert.slice(0, 5);
+
+                chartErroresComunes.data.labels = top5ErroresFilteredRevert.map(e => e[0]);
+                chartErroresComunes.data.datasets[0].data = top5ErroresFilteredRevert.map(e => e[1]);
+                chartErroresComunes.update();
+            }, { once: true });
         });
 
         initCharts();

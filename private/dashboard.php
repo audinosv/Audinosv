@@ -27,6 +27,25 @@ $conformidad_promedio = 0;
 
 // Si el usuario es un cliente, obtener los datos para su dashboard
 if ($rol_nombre === 'cliente') {
+    // Comprobar si su único rol secundario es 'programador'
+    $sql_roles = "SELECT DISTINCT rol_secundario FROM auditoria_usuarios WHERE usuario_id = ?";
+    if ($stmt_roles = $conn->prepare($sql_roles)) {
+        $stmt_roles->bind_param("i", $user_id);
+        $stmt_roles->execute();
+        $result_roles = $stmt_roles->get_result();
+        $roles_secundarios = [];
+        while ($row = $result_roles->fetch_assoc()) {
+            $roles_secundarios[] = $row['rol_secundario'];
+        }
+        $stmt_roles->close();
+
+        if (count($roles_secundarios) === 1 && $roles_secundarios[0] === 'programador') {
+            header("Location: programador_auditorias.php");
+            $conn->close();
+            exit;
+        }
+    }
+
     // Total de Mis Auditorías
     $stmt = $conn->prepare("SELECT COUNT(*) FROM auditorias WHERE cliente_id = ?");
     $stmt->bind_param("i", $user_id);

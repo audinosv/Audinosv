@@ -52,6 +52,19 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                             $stmt_rol->close();
                             $_SESSION["rol"] = $rol_nombre; // Cambiado de "rol_id" a "rol" con el nombre del rol
 
+                            // Comprobar si el usuario es programador en alguna auditoría
+                            $sql_check_prog = "SELECT COUNT(*) FROM auditoria_usuarios WHERE usuario_id = ? AND rol_secundario = 'programador'";
+                            if ($stmt_check_prog = $conn->prepare($sql_check_prog)) {
+                                $stmt_check_prog->bind_param('i', $id);
+                                $stmt_check_prog->execute();
+                                $stmt_check_prog->bind_result($prog_count);
+                                $stmt_check_prog->fetch();
+                                $_SESSION['es_programador'] = ($prog_count > 0);
+                                $stmt_check_prog->close();
+                            } else {
+                                $_SESSION['es_programador'] = false;
+                            }
+
                             // Regenerar ID de sesión para prevenir fijación de sesión
                             session_regenerate_id(true);
 

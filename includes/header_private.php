@@ -58,10 +58,17 @@ $user_rol = $_SESSION['rol'];
                         <a class="nav-link" href="mis_auditores.php">Mis Auditores</a>
                     </li>
                 <?php endif; ?>
+                <?php if (isset($_SESSION['es_programador']) && $_SESSION['es_programador']): ?>
+                    <li class="nav-item">
+                        <a class="nav-link" href="programador_auditorias.php">Mis Tareas (Programador)</a>
+                    </li>
+                <?php endif; ?>
                 <li class="nav-item dropdown">
                     <a class="nav-link" href="#" id="notificationsDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false" title="Notificaciones" aria-label="Notificaciones">
-                        <i class="fas fa-bell"></i>
-                        <span class="badge rounded-pill bg-danger notification-badge" id="notification-count" style="display: none;">0</span>
+                        <div style="position: relative; display: inline-block;">
+                            <i class="fas fa-bell"></i>
+                            <span class="badge rounded-pill bg-danger notification-badge" id="notification-count" style="display: none;">0</span>
+                        </div>
                     </a>
                     <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="notificationsDropdown" id="notifications-list">
                         <li><a class="dropdown-item" href="#">No hay notificaciones nuevas.</a></li>

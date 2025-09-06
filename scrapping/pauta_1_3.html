@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Evaluador WCAG 2.2 - Pauta 1.3 Adaptable</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            line-height: 1.6;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #2c3e50, #3498db);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.2em;
+            margin-bottom: 10px;
+            font-weight: 300;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 1.1em;
+        }
+
+        .content {
+            padding: 40px;
+        }
+
+        .criterion-group {
+            margin-bottom: 40px;
+            border: 2px solid transparent;
+            border-radius: 15px;
+            padding: 25px;
+            transition: all 0.3s ease;
+            background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+        }
+
+        .criterion-group:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .criterion-group.level-a {
+            border-left: 6px solid #28a745;
+        }
+
+        .criterion-group.level-aa {
+            border-left: 6px solid #ffc107;
+        }
+
+        .criterion-group.level-aaa {
+            border-left: 6px solid #dc3545;
+        }
+
+        .criterion-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .level-badge {
+            padding: 8px 16px;
+            border-radius: 25px;
+            font-weight: bold;
+            font-size: 0.9em;
+            margin-right: 15px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .level-a { background: #28a745; color: white; }
+        .level-aa { background: #ffc107; color: #212529; }
+        .level-aaa { background: #dc3545; color: white; }
+
+        .criterion-title {
+            font-size: 1.4em;
+            font-weight: 600;
+            color: #2c3e50;
+            flex: 1;
+        }
+
+        .criterion-description {
+            background: rgba(255, 255, 255, 0.8);
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-style: italic;
+            color: #495057;
+        }
+
+        .question {
+            margin-bottom: 25px;
+            padding: 20px;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
+        }
+
+        .question-text {
+            font-weight: 500;
+            margin-bottom: 15px;
+            color: #343a40;
+            font-size: 1.1em;
+        }
+
+        .radio-group {
+            display: flex;
+            gap: 20px;
+        }
+
+        .radio-option {
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .radio-option:hover {
+            transform: scale(1.05);
+        }
+
+        .radio-option input[type="radio"] {
+            width: 20px;
+            height: 20px;
+            margin-right: 10px;
+            accent-color: #3498db;
+        }
+
+        .radio-option label {
+            font-weight: 500;
+            cursor: pointer;
+            color: #495057;
+        }
+
+        .evaluate-btn {
+            background: linear-gradient(135deg, #3498db, #2980b9);
+            color: white;
+            border: none;
+            padding: 18px 40px;
+            font-size: 1.2em;
+            font-weight: 600;
+            border-radius: 50px;
+            cursor: pointer;
+            margin: 30px auto;
+            display: block;
+            transition: all 0.3s ease;
+            box-shadow: 0 10px 25px rgba(52, 152, 219, 0.3);
+        }
+
+        .evaluate-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 35px rgba(52, 152, 219, 0.4);
+        }
+
+        .results {
+            margin-top: 40px;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+        }
+
+        .results.pass {
+            background: linear-gradient(135deg, #d4edda, #c3e6cb);
+            border: 2px solid #28a745;
+        }
+
+        .results.fail {
+            background: linear-gradient(135deg, #f8d7da, #f1b0b7);
+            border: 2px solid #dc3545;
+        }
+
+        .results h2 {
+            margin-bottom: 20px;
+            font-size: 1.8em;
+        }
+
+        .results.pass h2 { color: #155724; }
+        .results.fail h2 { color: #721c24; }
+
+        .result-summary {
+            font-size: 1.2em;
+            margin-bottom: 20px;
+        }
+
+        .failed-criteria {
+            background: rgba(255, 255, 255, 0.8);
+            padding: 20px;
+            border-radius: 10px;
+            margin-top: 15px;
+        }
+
+        .failed-criteria h3 {
+            color: #721c24;
+            margin-bottom: 15px;
+        }
+
+        .failed-criteria ul {
+            list-style: none;
+            padding-left: 0;
+        }
+
+        .failed-criteria li {
+            background: #fff5f5;
+            padding: 10px 15px;
+            margin: 8px 0;
+            border-left: 4px solid #dc3545;
+            border-radius: 5px;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                margin: 10px;
+                border-radius: 15px;
+            }
+            
+            .content {
+                padding: 20px;
+            }
+            
+            .header {
+                padding: 20px;
+            }
+            
+            .header h1 {
+                font-size: 1.8em;
+            }
+            
+            .radio-group {
+                flex-direction: column;
+                gap: 10px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Evaluador WCAG 2.2</h1>
+            <p>Pauta 1.3: Adaptable - Información y relaciones estructurales</p>
+        </div>
+        
+        <div class="content">
+            <form id="wcagForm">
+                <!-- 1.3.1 Info and Relationships (Level A) -->
+                <div class="criterion-group level-a">
+                    <div class="criterion-header">
+                        <span class="level-badge level-a">Nivel A</span>
+                        <h2 class="criterion-title">1.3.1 Información y relaciones</h2>
+                    </div>
+                    <div class="criterion-description">
+                        La información, estructura y relaciones transmitidas a través de la presentación pueden ser determinadas por software o están disponibles como texto.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los encabezados están marcados correctamente con etiquetas h1, h2, h3, etc. en orden jerárquico?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q1_1" value="si" id="q1_1_si">
+                                <label for="q1_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q1_1" value="no" id="q1_1_no">
+                                <label for="q1_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Las listas están marcadas con etiquetas ul, ol o dl según corresponda?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q1_2" value="si" id="q1_2_si">
+                                <label for="q1_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q1_2" value="no" id="q1_2_no">
+                                <label for="q1_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Las tablas de datos tienen encabezados claramente identificados con th y scope cuando es necesario?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q1_3" value="si" id="q1_3_si">
+                                <label for="q1_3_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q1_3" value="no" id="q1_3_no">
+                                <label for="q1_3_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los campos de formulario tienen etiquetas asociadas correctamente?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q1_4" value="si" id="q1_4_si">
+                                <label for="q1_4_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q1_4" value="no" id="q1_4_no">
+                                <label for="q1_4_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1.3.2 Meaningful Sequence (Level A) -->
+                <div class="criterion-group level-a">
+                    <div class="criterion-header">
+                        <span class="level-badge level-a">Nivel A</span>
+                        <h2 class="criterion-title">1.3.2 Secuencia significativa</h2>
+                    </div>
+                    <div class="criterion-description">
+                        Cuando la secuencia en que se presenta el contenido afecta a su significado, se puede determinar por software una secuencia de lectura correcta.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿El contenido tiene un orden de lectura lógico cuando se navega secuencialmente?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q2_1" value="si" id="q2_1_si">
+                                <label for="q2_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q2_1" value="no" id="q2_1_no">
+                                <label for="q2_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿El orden del DOM coincide con el orden visual de presentación cuando es importante para la comprensión?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q2_2" value="si" id="q2_2_si">
+                                <label for="q2_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q2_2" value="no" id="q2_2_no">
+                                <label for="q2_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1.3.3 Sensory Characteristics (Level A) -->
+                <div class="criterion-group level-a">
+                    <div class="criterion-header">
+                        <span class="level-badge level-a">Nivel A</span>
+                        <h2 class="criterion-title">1.3.3 Características sensoriales</h2>
+                    </div>
+                    <div class="criterion-description">
+                        Las instrucciones proporcionadas para entender y operar el contenido no se basan únicamente en las características sensoriales de los componentes como la forma, tamaño, ubicación visual, orientación o sonido.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Las instrucciones no dependen únicamente del color para ser entendidas?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q3_1" value="si" id="q3_1_si">
+                                <label for="q3_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q3_1" value="no" id="q3_1_no">
+                                <label for="q3_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Las instrucciones no se basan únicamente en la ubicación visual (ej: "botón de la derecha")?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q3_2" value="si" id="q3_2_si">
+                                <label for="q3_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q3_2" value="no" id="q3_2_no">
+                                <label for="q3_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Las instrucciones no dependen únicamente de la forma o tamaño de los elementos?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q3_3" value="si" id="q3_3_si">
+                                <label for="q3_3_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q3_3" value="no" id="q3_3_no">
+                                <label for="q3_3_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1.3.4 Orientation (Level AA) -->
+                <div class="criterion-group level-aa">
+                    <div class="criterion-header">
+                        <span class="level-badge level-aa">Nivel AA</span>
+                        <h2 class="criterion-title">1.3.4 Orientación</h2>
+                    </div>
+                    <div class="criterion-description">
+                        El contenido no restringe su vista y operación a una sola orientación de pantalla, como vertical u horizontal, a menos que una orientación específica sea esencial.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿La página funciona tanto en orientación vertical como horizontal?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q4_1" value="si" id="q4_1_si">
+                                <label for="q4_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q4_1" value="no" id="q4_1_no">
+                                <label for="q4_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿El contenido es accesible independientemente de la orientación del dispositivo (excepto cuando es esencial)?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q4_2" value="si" id="q4_2_si">
+                                <label for="q4_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q4_2" value="no" id="q4_2_no">
+                                <label for="q4_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1.3.5 Identify Input Purpose (Level AA) -->
+                <div class="criterion-group level-aa">
+                    <div class="criterion-header">
+                        <span class="level-badge level-aa">Nivel AA</span>
+                        <h2 class="criterion-title">1.3.5 Identificar propósito del campo</h2>
+                    </div>
+                    <div class="criterion-description">
+                        El propósito de cada campo de entrada que recopila información sobre el usuario puede ser determinado por software cuando el campo sirve un propósito identificado en la taxonomía de Input Purposes.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los campos de formulario tienen atributos autocomplete apropiados cuando corresponde?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q5_1" value="si" id="q5_1_si">
+                                <label for="q5_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q5_1" value="no" id="q5_1_no">
+                                <label for="q5_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los campos personales (nombre, email, teléfono, etc.) están identificados programáticamente?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q5_2" value="si" id="q5_2_si">
+                                <label for="q5_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q5_2" value="no" id="q5_2_no">
+                                <label for="q5_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1.3.6 Identify Purpose (Level AAA) -->
+                <div class="criterion-group level-aaa">
+                    <div class="criterion-header">
+                        <span class="level-badge level-aaa">Nivel AAA</span>
+                        <h2 class="criterion-title">1.3.6 Identificar propósito</h2>
+                    </div>
+                    <div class="criterion-description">
+                        En contenido implementado usando lenguajes de marcado, el propósito de los componentes de interfaz de usuario, íconos y regiones puede ser determinado por software.
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los componentes de la interfaz tienen roles y propósitos claramente identificados?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q6_1" value="si" id="q6_1_si">
+                                <label for="q6_1_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q6_1" value="no" id="q6_1_no">
+                                <label for="q6_1_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Los íconos y regiones están marcados semánticamente para identificar su propósito?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q6_2" value="si" id="q6_2_si">
+                                <label for="q6_2_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q6_2" value="no" id="q6_2_no">
+                                <label for="q6_2_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="question">
+                        <div class="question-text">¿Se utilizan atributos ARIA apropiados para identificar el propósito de los elementos?</div>
+                        <div class="radio-group">
+                            <div class="radio-option">
+                                <input type="radio" name="q6_3" value="si" id="q6_3_si">
+                                <label for="q6_3_si">Sí</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" name="q6_3" value="no" id="q6_3_no">
+                                <label for="q6_3_no">No</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="button" class="evaluate-btn" onclick="evaluateCompliance()">
+                    Evaluar Cumplimiento
+                </button>
+            </form>
+
+            <div id="results" style="display: none;"></div>
+        </div>
+    </div>
+
+    <script>
+        function evaluateCompliance() {
+            const form = document.getElementById('wcagForm');
+            const formData = new FormData(form);
+            
+            // Definir las preguntas y sus criterios
+            const criteria = {
+                '1.3.1': {
+                    name: '1.3.1 Información y relaciones',
+                    level: 'A',
+                    questions: ['q1_1', 'q1_2', 'q1_3', 'q1_4']
+                },
+                '1.3.2': {
+                    name: '1.3.2 Secuencia significativa',
+                    level: 'A',
+                    questions: ['q2_1', 'q2_2']
+                },
+                '1.3.3': {
+                    name: '1.3.3 Características sensoriales',
+                    level: 'A',
+                    questions: ['q3_1', 'q3_2', 'q3_3']
+                },
+                '1.3.4': {
+                    name: '1.3.4 Orientación',
+                    level: 'AA',
+                    questions: ['q4_1', 'q4_2']
+                },
+                '1.3.5': {
+                    name: '1.3.5 Identificar propósito del campo',
+                    level: 'AA',
+                    questions: ['q5_1', 'q5_2']
+                },
+                '1.3.6': {
+                    name: '1.3.6 Identificar propósito',
+                    level: 'AAA',
+                    questions: ['q6_1', 'q6_2', 'q6_3']
+                }
+            };
+
+            let allPassed = true;
+            let failedCriteria = [];
+            let levelResults = { A: true, AA: true, AAA: true };
+
+            // Evaluar cada criterio
+            for (const [criterionId, criterion] of Object.entries(criteria)) {
+                let criterionPassed = true;
+                
+                for (const question of criterion.questions) {
+                    const answer = formData.get(question);
+                    if (!answer) {
+                        alert(`Por favor responde todas las preguntas antes de evaluar.`);
+                        return;
+                    }
+                    if (answer === 'no') {
+                        criterionPassed = false;
+                    }
+                }
+                
+                if (!criterionPassed) {
+                    allPassed = false;
+                    failedCriteria.push(criterion);
+                    
+                    // Marcar el nivel como fallido
+                    if (criterion.level === 'A') {
+                        levelResults.A = false;
+                        levelResults.AA = false;
+                        levelResults.AAA = false;
+                    } else if (criterion.level === 'AA') {
+                        levelResults.AA = false;
+                        levelResults.AAA = false;
+                    } else if (criterion.level === 'AAA') {
+                        levelResults.AAA = false;
+                    }
+                }
+            }
+
+            // Mostrar resultados
+            displayResults(allPassed, failedCriteria, levelResults);
+        }
+
+        function displayResults(allPassed, failedCriteria, levelResults) {
+            const resultsDiv = document.getElementById('results');
+            
+            let conformanceLevel = 'No cumple';
+            if (levelResults.AAA) {
+                conformanceLevel = 'AAA';
+            } else if (levelResults.AA) {
+                conformanceLevel = 'AA';
+            } else if (levelResults.A) {
+                conformanceLevel = 'A';
+            }
+
+            let html = `
+                <div class="results ${allPassed ? 'pass' : 'fail'}">
+                    <h2>${allPassed ? '✅ Cumplimiento Completo' : '❌ Cumplimiento Incompleto'}</h2>
+                    <div class="result-summary">
+                        <strong>Nivel de conformidad:</strong> ${conformanceLevel}
+                    </div>
+                    <div class="result-summary">
+                        <strong>Criterios evaluados:</strong> 6 de la Pauta 1.3 Adaptable
+                    </div>
+                    <div class="result-summary">
+                        <strong>Criterios que pasan:</strong> ${6 - failedCriteria.length} / 6
+                    </div>
+            `;
+
+            if (!allPassed) {
+                html += `
+                    <div class="failed-criteria">
+                        <h3>Criterios que no cumplen:</h3>
+                        <ul>
+                `;
+                
+                failedCriteria.forEach(criterion => {
+                    html += `<li><strong>${criterion.name}</strong> (Nivel ${criterion.level})</li>`;
+                });
+                
+                html += `
+                        </ul>
+                        <p><strong>Recomendación:</strong> Para lograr la conformidad, todos los criterios marcados deben cumplirse. Los criterios de nivel A son fundamentales y su incumplimiento afecta la conformidad de todos los niveles superiores.</p>
+                    </div>
+                `;
+            } else {
+                html += `
+                    <div class="result-summary">
+                        🎉 <strong>¡Felicitaciones!</strong> La página web cumple con todos los criterios de la Pauta 1.3 (Adaptable) de las WCAG 2.2, alcanzando el nivel de conformidad AAA.
+                    </div>
+                `;
+            }
+
+            html += '</div>';
+            
+            resultsDiv.innerHTML = html;
+            resultsDiv.style.display = 'block';
+            resultsDiv.scrollIntoView({ behavior: 'smooth' });
+        }
+    </script>
+</body>
+</html>

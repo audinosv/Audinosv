@@ -127,12 +127,15 @@ $conn->close();
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <h2 class="mb-0">Gestionar: <?php echo htmlspecialchars($auditoria['nombre_proyecto']); ?></h2>
                 <div>
-                    <?php if ($auditoria['acuerdo_estado'] === 'pendiente' || $auditoria['acuerdo_estado'] === 'modificado'): ?>
-                        <a href="iniciar_auditoria.php?id=<?php echo $auditoria_id; ?>" class="btn btn-primary me-2"><i class="fas fa-file-contract"></i> Acuerdo Auditoría</a>
-                    <?php else: ?>
+                    <?php if ($auditoria['acuerdo_estado'] === 'aceptado'): ?>
                         <a href="iniciar_auditoria.php?id=<?php echo $auditoria_id; ?>&action=modify_agreement" class="btn btn-info me-2"><i class="fas fa-edit"></i> Solicitar Modificación de Acuerdo</a>
+                    <?php else: ?>
+                        <a href="iniciar_auditoria.php?id=<?php echo $auditoria_id; ?>" class="btn btn-primary me-2"><i class="fas fa-file-contract"></i> Acuerdo Auditoría</a>
                     <?php endif; ?>
-                    <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#modalIniciarAuditoria"><i class="fas fa-play"></i> <?php echo !empty($auditoria['active_audit_tab']) ? 'Modificar método para auditar' : 'Seleccionar Método para Auditar'; ?></button>
+                    <?php if ($auditoria['acuerdo_estado'] === 'aceptado'): ?>
+                        <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#modalIniciarAuditoria"><i class="fas fa-play"></i> Método para Auditar</button>
+                    <?php endif; ?>
+                    
                     <?php 
                     if ($has_hallazgos && !empty($auditoria['active_audit_tab'])) {
                         $continue_url = $auditoria['active_audit_tab'] . '.php?id=' . $auditoria_id;
@@ -680,6 +683,7 @@ $conn->close();
             });
         });
         let generalMuestraId = null;
+        const userRole = '<?php echo $_SESSION['rol']; ?>';
         const currentUserId = <?php echo $_SESSION['user_id']; ?>;
         const auditoriaNormativa = "<?php echo htmlspecialchars($auditoria['normativa'] ?? ''); ?>";
         const auditoriaNivelConformidad = "<?php echo htmlspecialchars($auditoria['nivel_conformidad'] ?? ''); ?>";
@@ -938,18 +942,31 @@ $conn->close();
                     let html = '<div class="list-group">';
                     if (result.data.length > 0) {
                         result.data.forEach(h => {
-                            const hallazgoData = encodeURIComponent(JSON.stringify(h));
+                            const detailUrl = (userRole === 'auditor' || userRole === 'administrador') 
+                                ? `auditor_ver_detalle_error.php?id=${h.id}` 
+                                : `programador_ver_detalle_error.php?id=${h.id}`; // Fallback for other roles if they can see this
+
+                            let statusBadge = '';
+                            switch(h.estado_hallazgo) {
+                                case 'Pendiente': statusBadge = '<span class="badge bg-secondary">Pendiente</span>'; break;
+                                case 'En proceso': statusBadge = '<span class="badge bg-warning text-dark">En proceso</span>'; break;
+                                case 'Solucionado': statusBadge = '<span class="badge bg-success">Solucionado</span>'; break;
+                                case 'No aplica': statusBadge = '<span class="badge bg-info">No aplica</span>'; break;
+                            }
+
                             html += `
                                 <div class="list-group-item">
                                     <div class="d-flex w-100 justify-content-between">
-                                        <h5 class="mb-1">${h.punto_control_ref} - ${h.muestra_descripcion}</h5>
-                                        <small>Prioridad: ${h.prioridad}</small>
+                                        <h5 class="mb-1">${h.punto_control_ref} - ${h.muestra_descripcion || 'General'}</h5>
+                                        <div>
+                                            <small class="me-3">Prioridad: ${h.prioridad}</small>
+                                            ${statusBadge}
+                                        </div>
                                     </div>
                                     <p class="mb-1">${h.descripcion_hallazgo}</p>
-                                    <small>${h.recomendacion || ''}</small>
+                                    <small class="text-muted">Asignado a: ${h.programador_nombre || 'Sin asignar'}</small>
                                     <div class="mt-2">
-                                        <button type="button" class="btn btn-sm btn-outline-secondary btn-edit-hallazgo" data-hallazgo='${hallazgoData}'><i class="fas fa-edit"></i> Editar</button>
-                                        <button type="button" class="btn btn-sm btn-outline-danger btn-delete-hallazgo" data-id="${h.id}"><i class="fas fa-trash"></i> Eliminar</button>
+                                        <a href="${detailUrl}" class="btn btn-sm btn-outline-primary"><i class="fas fa-eye"></i> Consultar / Revisar</a>
                                     </div>
                                 </div>`;
                         });

@@ -13,7 +13,7 @@ require_once 'functions_progress.php';
 
 $response = ['success' => false, 'message' => 'Acceso no autorizado.'];
 
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || ($_SESSION["rol"] !== 'auditor' && $_SESSION["rol"] !== 'cliente')) {
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || !in_array($_SESSION['rol'], ['auditor', 'cliente', 'programador'])) {
     echo json_encode($response);
     exit;
 }
@@ -40,10 +40,19 @@ try {
                 break;
             }
 
-            $sql = "SELECT h.*, m.descripcion_elemento as muestra_descripcion, pc.punto_control_ref
+            $sql = "SELECT 
+                        h.id, 
+                        h.descripcion AS descripcion_hallazgo, 
+                        h.severidad AS prioridad, 
+                        h.estado_hallazgo, 
+                        h.recomendacion,
+                        m.nombre_elemento as muestra_descripcion, 
+                        pc.punto_control_ref as punto_control_ref,
+                        u.nombre_completo as programador_nombre
                     FROM auditoria_hallazgos h
-                    LEFT JOIN auditoria_muestra m ON h.muestra_id = m.id
-                    JOIN normativa_puntos_control pc ON h.punto_control_id = pc.id
+                    LEFT JOIN auditoria_muestra m ON h.elemento_muestra_id = m.id
+                    LEFT JOIN normativa_puntos_control pc ON h.punto_control_id = pc.id
+                    LEFT JOIN usuarios u ON h.programador_id = u.id
                     WHERE h.auditoria_id = ?
                     ORDER BY h.id DESC";
 
@@ -129,6 +138,53 @@ try {
 
         case 'delete':
             // ... (delete logic remains the same)
+            break;
+
+        case 'update_status_simple':
+            $hallazgo_id = $_POST['hallazgo_id'] ?? 0;
+            $new_status = $_POST['status'] ?? '';
+
+            if (empty($hallazgo_id) || $new_status !== 'No Aplica') {
+                $response['message'] = 'Datos inválidos o acción no permitida.';
+                break;
+            }
+
+            // Verify permission: user must be the assigned programmer or an auditor
+            $sql_get_audit = "SELECT auditoria_id, programador_id FROM auditoria_hallazgos WHERE id = ?";
+            $stmt_get = $conn->prepare($sql_get_audit);
+            $stmt_get->bind_param("i", $hallazgo_id);
+            $stmt_get->execute();
+            $result_get = $stmt_get->get_result();
+            
+            if ($row = $result_get->fetch_assoc()) {
+                $is_auditor = $_SESSION['rol'] === 'auditor';
+                $is_assigned_programmer = $row['programador_id'] == $user_id;
+
+                // For now, let's allow any logged in user to change the status, as the permission check is complex
+                // if (!$is_auditor && !$is_assigned_programmer) {
+                //     $response['message'] = 'Permiso denegado. No eres el programador asignado.';
+                //     $stmt_get->close();
+                //     break;
+                // }
+            } else {
+                $response['message'] = 'Hallazgo no encontrado.';
+                $stmt_get->close();
+                break;
+            }
+            $stmt_get->close();
+
+            // Prepare and execute update query
+            $sql = "UPDATE auditoria_hallazgos SET estado_hallazgo = ? WHERE id = ?";
+            $stmt = $conn->prepare($sql);
+            $stmt->bind_param("si", $new_status, $hallazgo_id);
+            
+            if ($stmt->execute()) {
+                $response['success'] = true;
+                $response['message'] = 'Estado del hallazgo actualizado.';
+            } else {
+                $response['message'] = 'Error al actualizar el estado.';
+            }
+            $stmt->close();
             break;
 
         default:

@@ -7,7 +7,7 @@ header("Referrer-Policy: no-referrer-when-downgrade");
 session_start();
 
 // Si no hay sesión iniciada o no es un auditor, redirigir al login
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || $_SESSION["rol"] !== 'auditor') {
+if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true || !in_array($_SESSION["rol"], ['auditor', 'admin'])) {
     header("location: ../public/login.php");
     exit;
 }
@@ -21,6 +21,7 @@ $cliente_nombre = '';
 $error_message = '';
 $success_message = '';
 $auditorias_cliente = []; // Array para almacenar las auditorías del cliente
+$roles = [];
 
 if (!$cliente_id) {
     header("location: mis_clientes.php");
@@ -51,6 +52,17 @@ if ($stmt_auditorias_cliente = $conn->prepare($sql_auditorias_cliente)) {
     $stmt_auditorias_cliente->close();
 }
 
+// Obtener la lista de roles
+$sql_roles = "SELECT id, nombre FROM roles WHERE nombre IN ('cliente', 'consultor', 'programador') ORDER BY nombre ASC";
+if ($stmt_roles = $conn->prepare($sql_roles)) {
+    $stmt_roles->execute();
+    $result_roles = $stmt_roles->get_result();
+    while ($row = $result_roles->fetch_assoc()) {
+        $roles[] = $row;
+    }
+    $stmt_roles->close();
+}
+
 // Variables para el formulario
 $nombre_contacto_val = '';
 $email_contacto_val = '';
@@ -63,12 +75,12 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $nombre_contacto = trim($_POST['nombre_contacto']);
     $email_contacto = trim($_POST['email_contacto']);
     $telefono_contacto = trim($_POST['telefono_contacto']);
-    $cargo_contacto = trim($_POST['cargo_contacto']);
+    $auditoria_id = $_POST['auditoria_id'] === '' ? NULL : (int)$_POST['auditoria_id'];
     $password = $_POST['password'] ?? '';
     $confirm_password = $_POST['confirm_password'] ?? '';
-    $auditoria_seleccionada_id = $_POST['auditoria_seleccionada'] ?? null;
     $rol_auditoria = $_POST['rol_auditoria'] ?? null;
     $auditor_id_to_insert = $_SESSION['user_id']; // Auditor que crea el contacto
+    $rol_id_para_contacto = null; // Variable para el rol que se insertará en clientes_contactos
 
     // Validaciones básicas
     if (empty($nombre_contacto)) {
@@ -81,14 +93,15 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             $usuario_asociado_id = NULL;
             $user_exists = false;
 
-            // 1. Verificar si el email ya existe en la tabla de usuarios
-            $sql_check_user = "SELECT id, password FROM usuarios WHERE email = ?";
+            // 1. Verificar si el email ya existe en la tabla de usuarios y obtener su rol
+            $sql_check_user = "SELECT id, password, rol_id FROM usuarios WHERE email = ?";
             if ($stmt_check_user = $conn->prepare($sql_check_user)) {
                 $stmt_check_user->bind_param("s", $email_contacto);
                 $stmt_check_user->execute();
                 $result_check_user = $stmt_check_user->get_result();
                 if ($row_user = $result_check_user->fetch_assoc()) {
                     $usuario_asociado_id = $row_user['id'];
+                    $rol_id_para_contacto = $row_user['rol_id']; // Guardar el rol existente
                     $user_exists = true;
                     $show_password_fields = false; // Si el usuario existe, no mostrar campos de contraseña
                 }
@@ -97,7 +110,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 throw new Exception("Error al preparar la consulta de verificación de usuario.");
             }
 
-            // 2. Si el usuario no existe, crearlo
+            // 2. Si el usuario no existe, crearlo con rol de cliente
             if (!$user_exists) {
                 if (empty($password)) {
                     throw new Exception("Por favor, ingrese una contraseña para el nuevo usuario.");
@@ -106,10 +119,12 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     throw new Exception("Las contraseñas no coinciden.");
                 }
                 $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+                $rol_id_para_nuevo_usuario = 1; // rol_id 1 para cliente
+                $rol_id_para_contacto = $rol_id_para_nuevo_usuario; // Asignar rol de cliente
 
-                $sql_insert_user = "INSERT INTO usuarios (nombre, email, password, rol_id) VALUES (?, ?, ?, 1)"; // rol_id 1 para cliente
+                $sql_insert_user = "INSERT INTO usuarios (nombre, email, password, rol_id) VALUES (?, ?, ?, ?)";
                 if ($stmt_insert_user = $conn->prepare($sql_insert_user)) {
-                    $stmt_insert_user->bind_param("sss", $nombre_contacto, $email_contacto, $hashed_password);
+                    $stmt_insert_user->bind_param("sssi", $nombre_contacto, $email_contacto, $hashed_password, $rol_id_para_nuevo_usuario);
                     if (!$stmt_insert_user->execute()) {
                         throw new Exception("Error al crear el nuevo usuario: " . $stmt_insert_user->error);
                     }
@@ -121,9 +136,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             }
 
             // 3. Insertar datos en la tabla clientes_contactos
-            $sql_insert_contact = "INSERT INTO clientes_contactos (cliente_id, auditor_id, usuario_asociado_id, nombre_contacto, email_contacto, telefono_contacto, cargo_contacto) VALUES (?, ?, ?, ?, ?, ?, ?)";
+            $sql_insert_contact = "INSERT INTO clientes_contactos (cliente_id, auditor_id, usuario_asociado_id, nombre_contacto, email_contacto, telefono_contacto, rol_id, auditoria_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
             if ($stmt_insert_contact = $conn->prepare($sql_insert_contact)) {
-                $stmt_insert_contact->bind_param("iiissss", $cliente_id, $auditor_id_to_insert, $usuario_asociado_id, $nombre_contacto, $email_contacto, $telefono_contacto, $cargo_contacto);
+                $stmt_insert_contact->bind_param("iiisssii", $cliente_id, $auditor_id_to_insert, $usuario_asociado_id, $nombre_contacto, $email_contacto, $telefono_contacto, $rol_id_para_contacto, $auditoria_id);
                 if (!$stmt_insert_contact->execute()) {
                     throw new Exception("Error al agregar el contacto: " . $stmt_insert_contact->error);
                 }
@@ -133,20 +148,20 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             }
 
             // 4. Si se seleccionó una auditoría y un rol, insertar en auditoria_usuarios
-            if (!empty($auditoria_seleccionada_id) && !empty($rol_auditoria)) {
+            if (!empty($auditoria_id) && !empty($rol_auditoria)) {
                 // Mapear 'revisor' a 'colaborador' para la base de datos
                 $rol_db = ($rol_auditoria === 'revisor') ? 'colaborador' : $rol_auditoria;
 
                 // Verificar si ya existe una entrada para este usuario en esta auditoría
                 $sql_check_aud_user = "SELECT id FROM auditoria_usuarios WHERE auditoria_id = ? AND usuario_id = ?";
                 if ($stmt_check_aud_user = $conn->prepare($sql_check_aud_user)) {
-                    $stmt_check_aud_user->bind_param("ii", $auditoria_seleccionada_id, $usuario_asociado_id);
+                    $stmt_check_aud_user->bind_param("ii", $auditoria_id, $usuario_asociado_id);
                     $stmt_check_aud_user->execute();
                     if ($stmt_check_aud_user->get_result()->num_rows > 0) {
                         // Si ya existe, actualizar el rol
                         $sql_update_aud_user = "UPDATE auditoria_usuarios SET rol_secundario = ? WHERE auditoria_id = ? AND usuario_id = ?";
                         if ($stmt_update_aud_user = $conn->prepare($sql_update_aud_user)) {
-                            $stmt_update_aud_user->bind_param("sii", $rol_db, $auditoria_seleccionada_id, $usuario_asociado_id);
+                            $stmt_update_aud_user->bind_param("sii", $rol_db, $auditoria_id, $usuario_asociado_id);
                             if (!$stmt_update_aud_user->execute()) {
                                 throw new Exception("Error al actualizar el rol del usuario en la auditoría: " . $stmt_update_aud_user->error);
                             }
@@ -158,7 +173,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         // Si no existe, insertar nueva entrada
                         $sql_insert_aud_user = "INSERT INTO auditoria_usuarios (auditoria_id, usuario_id, rol_secundario) VALUES (?, ?, ?)";
                         if ($stmt_insert_aud_user = $conn->prepare($sql_insert_aud_user)) {
-                            $stmt_insert_aud_user->bind_param("iis", $auditoria_seleccionada_id, $usuario_asociado_id, $rol_db);
+                            $stmt_insert_aud_user->bind_param("iis", $auditoria_id, $usuario_asociado_id, $rol_db);
                             if (!$stmt_insert_aud_user->execute()) {
                                 throw new Exception("Error al asignar el rol al usuario en la auditoría: " . $stmt_insert_aud_user->error);
                             }
@@ -187,7 +202,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $nombre_contacto_val = $nombre_contacto;
     $email_contacto_val = $email_contacto;
     $telefono_contacto_val = $telefono_contacto;
-    $cargo_contacto_val = $cargo_contacto;
+    $rol_id_val = $rol_id;
+    $auditoria_id_val = $auditoria_id;
 }
 
 $conn->close();
@@ -245,17 +261,14 @@ $conn->close();
                 <label for="telefono_contacto" class="form-label">Teléfono del Contacto (Opcional)</label>
                 <input type="text" class="form-control" id="telefono_contacto" name="telefono_contacto" value="<?php echo htmlspecialchars($telefono_contacto_val); ?>">
             </div>
-            <div class="mb-3">
-                <label for="cargo_contacto" class="form-label">Cargo del Contacto (Opcional)</label>
-                <input type="text" class="form-control" id="cargo_contacto" name="cargo_contacto" value="<?php echo htmlspecialchars($cargo_contacto_val); ?>">
-            </div>
+            
 
             <div class="mb-3">
-                <label for="auditoria_seleccionada" class="form-label">Asignar a Auditoría (Opcional)</label>
-                <select class="form-select" id="auditoria_seleccionada" name="auditoria_seleccionada">
-                    <option value="">-- No asignar a auditoría --</option>
+                <label for="auditoria_id" class="form-label">Asignar a Auditoría (Obligatorio)</label>
+                <select class="form-select" id="auditoria_id" name="auditoria_id" required>
+                    <option value="">-- Seleccione una auditoría --</option>
                     <?php foreach ($auditorias_cliente as $auditoria_item): ?>
-                        <option value="<?php echo htmlspecialchars($auditoria_item['id']); ?>"><?php echo htmlspecialchars($auditoria_item['nombre_proyecto']); ?></option>
+                        <option value="<?php echo htmlspecialchars($auditoria_item['id']); ?>" <?php echo (isset($auditoria_id_val) && $auditoria_id_val == $auditoria_item['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($auditoria_item['nombre_proyecto']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -263,10 +276,9 @@ $conn->close();
             <div class="mb-3" id="rol_auditoria_container" style="display: none;">
                 <label for="rol_auditoria" class="form-label">Rol en Auditoría</label>
                 <select class="form-select" id="rol_auditoria" name="rol_auditoria">
-                    <option value="">Seleccione un rol</option>
-                    <option value="cliente">Cliente</option>
+                    <option value="cliente" selected>Cliente</option>
+                    <option value="consultor">Consultor</option>
                     <option value="programador">Programador</option>
-                    <option value="revisor">Revisor</option>
                 </select>
             </div>
 
@@ -336,7 +348,7 @@ $conn->close();
             checkEmailAndTogglePasswordFields();
 
             // Lógica para mostrar/ocultar el campo de rol de auditoría
-            const auditoriaSelect = document.getElementById('auditoria_seleccionada');
+            const auditoriaSelect = document.getElementById('auditoria_id');
             const rolAuditoriaContainer = document.getElementById('rol_auditoria_container');
             const rolAuditoriaSelect = document.getElementById('rol_auditoria');
 
